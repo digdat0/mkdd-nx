@@ -9,6 +9,8 @@ Note: This is an AI assisted project.
 
 ## Features
 
+[![Gameplay Demo Video*](https://youtube.com)]([https://www.youtube.com/watch?v=VIDEO_ID](https://youtu.be/Smgp84IG4jI))
+
 **Platforms**
 
 - Nintendo Switch (`.nro`) and Windows x64 (`.exe` with a launcher: see [Windows](https://github.com/digdat0/mkdd-nx/wiki/Windows)).
