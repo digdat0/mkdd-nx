@@ -9,7 +9,7 @@ Note: This is an AI assisted project.
 
 ## Features
 
-[![Mario Kart: Double Dash!! (MKDD-NX) Demo](https://youtube.com)](https://youtube.com)
+[![Mario Kart: Double Dash!! (MKDD-NX) Demo](https://youtube.com)](https://youtu.be/Smgp84IG4jI)
 
 **Platforms**
 
