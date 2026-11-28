@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=MKDD-NX
+Comment=Mario Kart: Double Dash!! recompiled (needs your own GM4E01 disc image)
+Exec=mkdd-nx %f
+Icon=mkdd-nx
+Categories=Game;
+Terminal=false

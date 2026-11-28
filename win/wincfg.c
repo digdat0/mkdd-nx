@@ -1,5 +1,10 @@
 /* config/windows.ini: see wincfg.h. Unknown lines are dropped, bad values fall back to the defaults. */
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <SDL2/SDL.h>
+#include "vk_sdl.h" /* the Linux build: the same virtual-key numbers */
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -86,7 +91,11 @@ void wincfg_save(void) {
     for (int i = 0; i < KB_COUNT; i++) fprintf(f, "%s=%d,%d\n", KB_KEYS_INI[i], g_win.keys[i][0], g_win.keys[i][1]);
     bool ok = !ferror(f);
     if (fclose(f) || !ok) { remove(INI ".tmp"); return; }
+#ifdef _WIN32
     MoveFileExA(INI ".tmp", INI, MOVEFILE_REPLACE_EXISTING);
+#else
+    rename(INI ".tmp", INI);
+#endif
 }
 
 void wincfg_key_name(int vk, char *out, int n) {
@@ -101,7 +110,13 @@ void wincfg_key_name(int vk, char *out, int n) {
     case VK_LEFT: snprintf(out, n, "Left"); return;
     case VK_RIGHT: snprintf(out, n, "Right"); return;
     }
+#ifndef _WIN32
+    for (int sc = 0; sc < SDL_NUM_SCANCODES; sc++)
+        if (vk_of_scancode((SDL_Scancode)sc) == vk) { snprintf(out, n, "%s", SDL_GetScancodeName((SDL_Scancode)sc)); return; }
+    snprintf(out, n, "Key %d", vk);
+#else
     UINT sc = MapVirtualKeyA((UINT)vk, MAPVK_VK_TO_VSC);
     if (vk == VK_INSERT || vk == VK_DELETE || vk == VK_HOME || vk == VK_END || vk == VK_PRIOR || vk == VK_NEXT) sc |= 0x100;
     if (!sc || !GetKeyNameTextA((LONG)(sc << 16), out, n)) snprintf(out, n, "Key %d", vk);
+#endif
 }

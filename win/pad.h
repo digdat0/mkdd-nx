@@ -22,5 +22,7 @@ extern Pad g_pads[PAD_SLOTS]; /* in connection order; a slot is kept free when i
 
 bool pad_init(void); /* false: no SDL controller support (the keyboard still works) */
 void pad_poll(void);
+union SDL_Event;
+void pad_event(const union SDL_Event *e); /* a controller added or removed (pad_poll takes them itself on Windows) */
 void pad_rumble(int slot, uint16_t strength); /* 0 stops */
 void pad_quit(void);

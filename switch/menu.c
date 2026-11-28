@@ -11,7 +11,7 @@
 #include <strings.h>
 #include <sys/stat.h>
 
-#ifdef _WIN32
+#ifndef __SWITCH__
 #include "../win/nx_compat.h" /* the Windows build (win/) */
 #include "../win/wincfg.h"
 #define SW_PC(sw, pc) (pc) /* the Switch's text, the PC's */
@@ -781,7 +781,7 @@ static const char *FPS_NAMES[3] = {"OFF", "FPS", "FPS + TIMES"};
 static const char *RUMBLE_NAMES[3] = {"OFF", "LOW", "HIGH"};
 static bool s_want_controllers;
 static bool s_want_fullscreen; /* FULL SCREEN (PC): main_win.c switches it */
-#ifdef _WIN32
+#ifndef __SWITCH__
 #define FULLSCREEN_ON g_win.fullscreen
 #else
 #define FULLSCREEN_ON false
@@ -852,7 +852,7 @@ static bool map_leave(bool force) {
 
 static bool item_hidden(int page, int item) {
     if (page == PAGE_CAM) return (item == CA_FOV || item == CA_STYLE || item == CA_HUD) && s_mpl; /* the field of view and the HUD are the whole picture's: player 1's */
-#ifdef _WIN32
+#ifndef __SWITCH__
     return (page == PAGE_GFX && item == G_HANDHELD) || (page == PAGE_CTRL && (item == C_JOYMAP || item == C_SYNC)) ||
            (page == PAGE_DEBUG && (item == D_GPUTEST || item == D_CLOCKS)) ||
            (page == PAGE_PLAYER && item == PL_JOYMAP);
@@ -1344,7 +1344,7 @@ static void star_sharp(float cx, float cy, float r, uint32_t c) { quad(cx - r, c
 /* PC: a hint's buttons with player 1's keys beside them: "A: SELECT" -> "A (X): SELECT" (a button
  * is a word of its own followed by ":", " OR " or " TO "); the Switch's as they are */
 static const char *key_hint(const char *h) {
-#ifdef _WIN32
+#ifndef __SWITCH__
     static char out[2][192];
     static int which;
     char *o = out[which ^= 1];

@@ -2,7 +2,7 @@
  * pointers, loaded once the context exists (gl_load.c; the list is gl_funcs.h). */
 #pragma once
 #include <stdbool.h>
-#ifndef APIENTRY
+#if !defined(APIENTRY) && defined(_WIN32)
 #define APIENTRY __stdcall
 #endif
 #include <GL/glcorearb.h>

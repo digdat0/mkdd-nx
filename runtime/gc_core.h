@@ -69,6 +69,12 @@ ALWAYS_INLINE uint64_t mmio_rd(Ctx *c, uint32_t a, unsigned size) {
     register uint64_t r8 __asm__("r8") = size;
     __asm__ volatile("call rt_mmio_read_tramp" : "=a"(r) : "c"(c), "d"((uint64_t)a), "r"(r8) : "cc", "memory");
     return r;
+#elif defined(__x86_64__) && !defined(MKDD_NO_TRAMP)
+    /* System V (Linux): rdi, rsi, rdx; the call steps over the caller's 128-byte red zone first */
+    uint64_t r;
+    __asm__ volatile("lea -128(%%rsp), %%rsp; call rt_mmio_read_tramp; lea 128(%%rsp), %%rsp"
+                     : "=a"(r) : "D"(c), "S"((uint64_t)a), "d"((uint64_t)size) : "cc", "memory");
+    return r;
 #else
     return rt_mmio_read(c, a, size);
 #endif
@@ -85,6 +91,11 @@ ALWAYS_INLINE void mmio_wr(Ctx *c, uint32_t a, unsigned size, uint64_t v) {
     register uint64_t r8 __asm__("r8") = size;
     register uint64_t r9 __asm__("r9") = v;
     __asm__ volatile("call rt_mmio_write_tramp" : "=a"(r) : "c"(c), "d"((uint64_t)a), "r"(r8), "r"(r9) : "cc", "memory");
+    (void)r;
+#elif defined(__x86_64__) && !defined(MKDD_NO_TRAMP)
+    uint64_t r;
+    __asm__ volatile("lea -128(%%rsp), %%rsp; call rt_mmio_write_tramp; lea 128(%%rsp), %%rsp"
+                     : "=a"(r) : "D"(c), "S"((uint64_t)a), "d"((uint64_t)size), "c"(v) : "cc", "memory");
     (void)r;
 #else
     rt_mmio_write(c, a, size, v);

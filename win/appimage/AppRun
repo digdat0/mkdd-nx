@@ -1,0 +1,5 @@
+#!/bin/sh
+# The AppImage's entry point: the game from inside the image. main_win.c keeps its folders (logs,
+# config, save, mods) and looks for the disc image next to the .AppImage file ($APPIMAGE).
+HERE="$(dirname "$(readlink -f "$0")")"
+exec "$HERE/usr/bin/mkdd-nx" "$@"

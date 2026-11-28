@@ -1,6 +1,6 @@
-/* Controllers through SDL2 (pad.h). SDL runs without its video part: the window is main_win.c's,
- * so controller events are taken whatever window has the focus (main_win.c drops them while the
- * game's window is in the background). */
+/* Controllers through SDL2 (pad.h). On Windows SDL runs without its video part: the window is
+ * main_win.c's, so controller events are taken whatever window has the focus (main_win.c drops them
+ * while the game's window is in the background). On Linux SDL runs the window too (main_win.c). */
 #define SDL_MAIN_HANDLED
 #include <SDL2/SDL.h>
 #include <stdio.h>
@@ -109,16 +109,21 @@ static void stick_bits(uint64_t *b, int32_t x, int32_t y, bool left) {
     if (y < -T) *b |= left ? HidNpadButton_StickLDown : HidNpadButton_StickRDown;
 }
 
+void pad_event(const SDL_Event *e) {
+    if (!s_ok) return;
+    if (e->type == SDL_CONTROLLERDEVICEADDED) open_device(e->cdevice.which);
+    else if (e->type == SDL_CONTROLLERDEVICEREMOVED) {
+        int s = slot_of(e->cdevice.which);
+        if (s >= 0) close_slot(s);
+    }
+}
+
 void pad_poll(void) {
     if (!s_ok) return;
+#ifdef _WIN32
     SDL_Event e;
-    while (SDL_PollEvent(&e)) {
-        if (e.type == SDL_CONTROLLERDEVICEADDED) open_device(e.cdevice.which);
-        else if (e.type == SDL_CONTROLLERDEVICEREMOVED) {
-            int s = slot_of(e.cdevice.which);
-            if (s >= 0) close_slot(s);
-        }
-    }
+    while (SDL_PollEvent(&e)) pad_event(&e);
+#endif /* (Linux: SDL also runs the window there, and win_pump hands the controller events to pad_event) */
     static const struct { SDL_GameControllerButton sb; uint64_t bit; } BTN[] = {
         {SDL_CONTROLLER_BUTTON_A, HidNpadButton_A}, {SDL_CONTROLLER_BUTTON_B, HidNpadButton_B},
         {SDL_CONTROLLER_BUTTON_X, HidNpadButton_X}, {SDL_CONTROLLER_BUTTON_Y, HidNpadButton_Y},
@@ -175,6 +180,8 @@ void pad_quit(void) {
     for (int s = 0; s < PAD_SLOTS; s++)
         if (s_ctl[s]) pad_rumble(s, 0), SDL_GameControllerClose(s_ctl[s]), s_ctl[s] = NULL;
     memset(g_pads, 0, sizeof g_pads);
-    SDL_Quit();
+#ifdef _WIN32
+    SDL_Quit(); /* (Linux: win_gl_destroy, after the window that SDL also runs there) */
+#endif
     s_ok = false;
 }

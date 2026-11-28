@@ -14,7 +14,7 @@ Note: This is an AI assisted project.
 
 **Platforms**
 
-- Nintendo Switch (`.nro`) and Windows x64 (`.exe` with a launcher: see [Windows](https://github.com/digdat0/mkdd-nx/wiki/Windows)).
+- Nintendo Switch (`.nro`) and Windows x64 (`.exe` with a launcher: see [Windows](https://github.com/digdat0/mkdd-nx/wiki/Windows)); Linux x64 (`.AppImage`, new: see [On Linux](#on-linux-new-not-heavily-tested-yet)).
 - Plays the USA release (GM4E01) from `.iso`, `.gcm`, `.ciso` or `.rvz`.
 - In-game updater (Switch: the menu's UPDATE; Windows: the launcher's Updates page or the menu's UPDATE; MKDD-NX Tools: its Updates page).
 
@@ -115,6 +115,23 @@ any time for the options menu.
 The folders are the same as on the Switch, so the Switch's `switch/MKDD-NX` folder (saves, settings,
 mods) can be copied over as it is. Launcher, keyboard keys and controllers:
 [Windows](https://github.com/digdat0/mkdd-nx/wiki/Windows).
+
+### On Linux (new, not heavily tested yet)
+
+1. Download `MKDD-NX-x86_64.AppImage` from the releases (x64, glibc 2.39 or newer: Ubuntu 24.04,
+   Fedora 40, current SteamOS or later; a GPU with OpenGL 4.5; SDL2, which desktop distros ship).
+2. Put your disc image next to the AppImage, make it executable (`chmod +x MKDD-NX-x86_64.AppImage`,
+   or Properties > Allow executing as program) and run it.
+
+The game keeps its folders (`config`, `save`, `logs`, `mods`) next to the AppImage. Controllers are
+detected when plugged in; remap them in the options menu (**-** > CONTROLS > BUTTON MAPPING). There is
+no launcher or in-game updater on Linux yet: new versions are downloaded from the releases, and the
+launcher's settings (window, audio device, keyboard keys) are in `config/windows.ini`. On the Steam
+Deck, add the AppImage to Steam as a non-Steam game and start it from there.
+
+The Linux build is new and has only had light testing. If something doesn't work, please open an
+issue on [GitHub](https://github.com/digdat0/mkdd-nx/issues) with your distro, GPU and the `logs`
+folder (see [Reporting bugs](#reporting-bugs)).
 
 ### App folder
 

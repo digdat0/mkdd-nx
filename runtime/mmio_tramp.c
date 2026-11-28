@@ -9,8 +9,8 @@
  * leaving assembly, and completes 32-byte bursts there too while the CPU FIFO is linked to
  * the GP (hw.c settles the write pointer later); otherwise hw_gather_commit.
  *
- * Entry: x0/rcx = Ctx *, x1/rdx = address, x2/r8 = size, x3/r9 = value (writes).
- * Exit: x0/rax = value read. Everything else unchanged. */
+ * Entry (AArch64 / Windows x64 / Linux x64): x0/rcx/rdi = Ctx *, x1/rdx/rsi = address,
+ * x2/r8/rdx = size, x3/r9/rcx = value (writes). Exit: x0/rax = value read. Everything else unchanged. */
 #include "rt.h"
 
 #if defined(__aarch64__)
@@ -117,6 +117,34 @@ __asm__(
     "movdqu 80(%rsp), %xmm3\n movdqu 96(%rsp), %xmm4\n movdqu 112(%rsp), %xmm5\n" \
     "lea -48(%rbp), %rsp\n"                                                       \
     "pop %r11\n pop %r10\n pop %r9\n pop %r8\n pop %rdx\n pop %rcx\n"             \
+    "pop %rbp\n ret\n"
+__asm__(".text\n" TRAMP("rt_mmio_read_tramp", "rt_mmio_read") TRAMP("rt_mmio_write_tramp", "rt_mmio_write"));
+
+#elif defined(__x86_64__)
+/* System V (Linux): rax, rcx, rdx, rsi, rdi, r8-r11 and every xmm register are volatile. The
+ * arguments already sit where rt_mmio_read / rt_mmio_write take them (rdi, rsi, rdx, rcx). The
+ * call site stepped over its red zone (gc_core.h). */
+#define TRAMP(name, target)                                                            \
+    ".globl " name "\n.hidden " name "\n"                                              \
+    ".p2align 4\n" name ":\n"                                                          \
+    "push %rbp\n mov %rsp, %rbp\n"                                                     \
+    "push %rcx\n push %rdx\n push %rsi\n push %rdi\n push %r8\n push %r9\n push %r10\n push %r11\n" \
+    "and $-16, %rsp\n sub $256, %rsp\n"                                                \
+    "movdqu %xmm0, 0(%rsp)\n movdqu %xmm1, 16(%rsp)\n movdqu %xmm2, 32(%rsp)\n"        \
+    "movdqu %xmm3, 48(%rsp)\n movdqu %xmm4, 64(%rsp)\n movdqu %xmm5, 80(%rsp)\n"       \
+    "movdqu %xmm6, 96(%rsp)\n movdqu %xmm7, 112(%rsp)\n movdqu %xmm8, 128(%rsp)\n"     \
+    "movdqu %xmm9, 144(%rsp)\n movdqu %xmm10, 160(%rsp)\n movdqu %xmm11, 176(%rsp)\n"  \
+    "movdqu %xmm12, 192(%rsp)\n movdqu %xmm13, 208(%rsp)\n movdqu %xmm14, 224(%rsp)\n" \
+    "movdqu %xmm15, 240(%rsp)\n"                                                       \
+    "call " target "\n"                                                                \
+    "movdqu 0(%rsp), %xmm0\n movdqu 16(%rsp), %xmm1\n movdqu 32(%rsp), %xmm2\n"        \
+    "movdqu 48(%rsp), %xmm3\n movdqu 64(%rsp), %xmm4\n movdqu 80(%rsp), %xmm5\n"       \
+    "movdqu 96(%rsp), %xmm6\n movdqu 112(%rsp), %xmm7\n movdqu 128(%rsp), %xmm8\n"     \
+    "movdqu 144(%rsp), %xmm9\n movdqu 160(%rsp), %xmm10\n movdqu 176(%rsp), %xmm11\n"  \
+    "movdqu 192(%rsp), %xmm12\n movdqu 208(%rsp), %xmm13\n movdqu 224(%rsp), %xmm14\n" \
+    "movdqu 240(%rsp), %xmm15\n"                                                       \
+    "lea -64(%rbp), %rsp\n"                                                            \
+    "pop %r11\n pop %r10\n pop %r9\n pop %r8\n pop %rdi\n pop %rsi\n pop %rdx\n pop %rcx\n" \
     "pop %rbp\n ret\n"
 __asm__(".text\n" TRAMP("rt_mmio_read_tramp", "rt_mmio_read") TRAMP("rt_mmio_write_tramp", "rt_mmio_write"));
 #endif

@@ -6,15 +6,44 @@
  * Window: Win32 + an OpenGL 4.5 core context (render_gl.c). F11 or Alt+Enter: borderless full screen.
  * Input: up to 4 controllers through SDL2 (pad_sdl.c; players in the order they connected) plus
  * the keyboard (wincfg.c keys) as player 1, as Switch button bits (nx_compat.h) so the menu's
- * BUTTON MAPPING works the same. Before the game: the launcher (launcher.c). Audio: waveOut, 48 kHz stereo, resampled from the game rate as on the Switch. */
+ * BUTTON MAPPING works the same. Before the game: the launcher (launcher.c). Audio: waveOut, 48 kHz stereo, resampled from the game rate as on the Switch.
+ *
+ * Linux x64 (the AppImage, linux/build_linux.sh): the same file, with SDL2 for the window, the
+ * OpenGL 4.5 context, the keyboard and the audio. No launcher and no in-game updater there; the
+ * folders sit next to the .AppImage (its own files are a read-only mount). */
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
 #include <mmsystem.h>
 #include <dwmapi.h>
-#include <dirent.h>
 #include <direct.h>
+#else
+#define _GNU_SOURCE
+#define SDL_MAIN_HANDLED
+#include <SDL2/SDL.h>
+#include <arpa/inet.h>
+#include <errno.h>
+#include <limits.h>
+#include <netinet/in.h>
+#include <sched.h>
+#include <signal.h>
+#include <sys/socket.h>
+#include <time.h>
+#include <ucontext.h>
+#include "vk_sdl.h"
+typedef int SOCKET;
+#define INVALID_SOCKET (-1)
+#define closesocket close
+#define MAX_PATH PATH_MAX
+#define _mkdir(d) mkdir(d, 0755)
+#define Sleep(ms) usleep((ms) * 1000)
+#define SwitchToThread() sched_yield()
+#undef SCHED_IDLE /* sched.h and ucontext.h names the runtime uses for its own */
+#undef REG_R13
+#endif
+#include <dirent.h>
 #include <ctype.h>
 #include <math.h>
 #include <stdio.h>
@@ -46,6 +75,13 @@ const char g_build_stamp[] = __DATE__ " " __TIME__;
 
 #define HD_PATH MODS_DIR "/hd/" HD_FILE
 
+/* a message's Windows wording or Linux wording */
+#ifdef _WIN32
+#define SW_EXE(win, lin) (win)
+#else
+#define SW_EXE(win, lin) (lin)
+#endif
+
 static const char *s_mod_key;
 static u64 s_boot_tick;
 static Ctx s_boot;
@@ -56,12 +92,18 @@ extern volatile uint32_t g_race_frames, g_race_phase, g_race_drive;
 
 /* ---- time ---- */
 u64 armGetSystemTick(void) {
+#ifdef _WIN32
     static LARGE_INTEGER f;
     LARGE_INTEGER c;
     if (!f.QuadPart) QueryPerformanceFrequency(&f);
     QueryPerformanceCounter(&c);
     /* 19.2 MHz ticks, as on the Switch */
     return (u64)((double)c.QuadPart * 19200000.0 / (double)f.QuadPart);
+#else
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (u64)t.tv_sec * 19200000ull + (u64)t.tv_nsec * 192 / 10000; /* 19.2 MHz ticks, as on the Switch */
+#endif
 }
 
 /* ---- nifm stand-in: this PC's IPv4 address on the network ---- */
@@ -77,7 +119,7 @@ Result nifmGetCurrentIpAddress(u32 *ip) {
     to.sin_family = AF_INET;
     to.sin_port = htons(9);
     to.sin_addr.s_addr = htonl(0xC0A80001u); /* 192.168.0.1: any private address picks the LAN adapter */
-    int len = sizeof me;
+    socklen_t len = sizeof me;
     bool ok = connect(s, (struct sockaddr *)&to, sizeof to) == 0 && getsockname(s, (struct sockaddr *)&me, &len) == 0;
     closesocket(s);
     if (!ok || !me.sin_addr.s_addr) return 1;
@@ -86,6 +128,7 @@ Result nifmGetCurrentIpAddress(u32 *ip) {
 }
 
 /* ---- crash.log ---- */
+#ifdef _WIN32
 static LONG WINAPI crash_handler(EXCEPTION_POINTERS *ep) {
     HMODULE mod = GetModuleHandleA(NULL);
     u64 base = (u64)(uintptr_t)mod, pc = (u64)(uintptr_t)ep->ExceptionRecord->ExceptionAddress;
@@ -114,8 +157,50 @@ static LONG WINAPI crash_handler(EXCEPTION_POINTERS *ep) {
     diag_flush_crash();
     return EXCEPTION_EXECUTE_HANDLER;
 }
+static void crash_install(void) { SetUnhandledExceptionFilter(crash_handler); }
+#else
+extern char __executable_start[]; /* the image's first byte (the linker's) */
+static void crash_signal(int sig, siginfo_t *si, void *ucv) {
+    ucontext_t *uc = ucv;
+    const greg_t *r = uc->uc_mcontext.gregs;
+    u64 base = (u64)(uintptr_t)__executable_start, pc = (u64)r[REG_RIP];
+    FILE *f = fopen(LOG_DIR "/crash.log", "w");
+    if (f) {
+        fprintf(f, "MKDD-NX (Linux) crash, build %s\nsignal %d at 0x%016llx (image+0x%llx)\nlast guest fn: %#010x %s\naccess 0x%016llx\n",
+                g_build_stamp, sig, (unsigned long long)pc, (unsigned long long)(pc - base), g_last_fn, m_name(g_last_fn),
+                (unsigned long long)(uintptr_t)si->si_addr);
+        fprintf(f, "RAX %016llx RBX %016llx RCX %016llx RDX %016llx\nRSI %016llx RDI %016llx RBP %016llx RSP %016llx\n",
+                (unsigned long long)r[REG_RAX], (unsigned long long)r[REG_RBX], (unsigned long long)r[REG_RCX], (unsigned long long)r[REG_RDX],
+                (unsigned long long)r[REG_RSI], (unsigned long long)r[REG_RDI], (unsigned long long)r[REG_RBP], (unsigned long long)r[REG_RSP]);
+        fprintf(f, "guest RAM 0x%llx ARAM 0x%llx\nstack (values inside the image):\n", (unsigned long long)(uintptr_t)g_ram,
+                (unsigned long long)(uintptr_t)g_aram);
+        const u64 *sp = (const u64 *)(uintptr_t)r[REG_RSP];
+        u64 end = base + 64ull * 1024 * 1024;
+        for (int i = 0, n = 0; i < 2048 && n < 32; i++)
+            if (sp[i] >= base && sp[i] < end) fprintf(f, "  image+0x%llx\n", (unsigned long long)(sp[i] - base)), n++;
+        fclose(f);
+    }
+    diag_flush_crash();
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+static volatile sig_atomic_t s_sig_quit; /* Ctrl+C / kill: leave the loop as a window close does (logs flushed) */
+static void quit_signal(int sig) { (void)sig; s_sig_quit = 1; }
+static void crash_install(void) {
+    signal(SIGINT, quit_signal), signal(SIGTERM, quit_signal);
+    static char alt[64 << 10]; /* the main thread's handler still runs when its stack is what overflowed */
+    stack_t ss = {.ss_sp = alt, .ss_size = sizeof alt};
+    sigaltstack(&ss, NULL);
+    struct sigaction sa = {0};
+    sa.sa_sigaction = crash_signal;
+    sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    static const int SIGS[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT};
+    for (size_t i = 0; i < sizeof SIGS / sizeof *SIGS; i++) sigaction(SIGS[i], &sa, NULL);
+}
+#endif
 
 /* ---- window and OpenGL context ---- */
+#ifdef _WIN32
 static HWND s_wnd;
 static HDC s_dc;
 static HGLRC s_rc;
@@ -240,9 +325,95 @@ void win_client_size(int *w, int *h) {
     *w = r.right > 0 ? r.right : 1;
     *h = r.bottom > 0 ? r.bottom : 1;
 }
+#else
+/* Linux: SDL2 runs the window, the GL context and its event queue (controllers' events go on to pad_sdl.c) */
+static SDL_Window *s_sdl_win;
+static SDL_GLContext s_glctx;
+static bool s_fullscreen, s_closed, s_focus = true;
+static bool s_key[256], s_key_hit[256]; /* held; pressed since the last poll (a tap shorter than a frame still counts) */
+
+static void toggle_fullscreen(void) {
+    bool on = !s_fullscreen;
+    if (SDL_SetWindowFullscreen(s_sdl_win, on ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0) != 0) { rt_log("window: full screen: %s", SDL_GetError()); return; }
+    s_fullscreen = on;
+    g_win.fullscreen = s_fullscreen; /* remembered for the next start */
+    wincfg_save();
+}
+
+void win_pump(void) {
+    SDL_Event e;
+    if (s_sig_quit) s_closed = true;
+    while (SDL_PollEvent(&e)) {
+        switch (e.type) {
+        case SDL_QUIT: s_closed = true; break;
+        case SDL_WINDOWEVENT:
+            if (e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) s_focus = true;
+            else if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) s_focus = false, memset(s_key, 0, sizeof s_key);
+            else if (e.window.event == SDL_WINDOWEVENT_CLOSE) s_closed = true;
+            break;
+        case SDL_KEYDOWN: {
+            SDL_Scancode sc = e.key.keysym.scancode;
+            /* F11 or Alt+Enter: borderless full screen (as on Windows) */
+            if (!e.key.repeat && (sc == SDL_SCANCODE_F11 || (sc == SDL_SCANCODE_RETURN && (e.key.keysym.mod & KMOD_ALT)))) {
+                toggle_fullscreen();
+                break;
+            }
+            int vk = vk_of_scancode(sc);
+            if (vk > 0 && vk < 256) s_key[vk] = s_key_hit[vk] = true;
+            break;
+        }
+        case SDL_KEYUP: {
+            int vk = vk_of_scancode(e.key.keysym.scancode);
+            if (vk > 0 && vk < 256) s_key[vk] = false;
+            break;
+        }
+        default: pad_event(&e);
+        }
+    }
+}
+
+static void *gl_proc(const char *name) { return SDL_GL_GetProcAddress(name); }
+
+bool win_gl_create(int w, int h) {
+    if (SDL_InitSubSystem(SDL_INIT_VIDEO) != 0) { rt_log("window: SDL video: %s", SDL_GetError()); return false; }
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 4);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 5);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0); /* (the game draws into its own framebuffers) */
+    SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 0);
+    s_sdl_win = SDL_CreateWindow(APP_TITLE, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h,
+                                 SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
+    if (!s_sdl_win) { rt_log("window: SDL_CreateWindow failed: %s", SDL_GetError()); return false; }
+    s_glctx = SDL_GL_CreateContext(s_sdl_win);
+    if (!s_glctx) {
+        rt_log("window: no OpenGL 4.5 core context: %s", SDL_GetError());
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, APP_TITLE, "MKDD-NX needs a graphics driver with OpenGL 4.5.\nUpdate the GPU driver (Mesa 21 or newer) and try again.", NULL);
+        return false;
+    }
+    if (!gl_load(gl_proc)) { rt_log("window: OpenGL functions missing: %s", gl_missing()); return false; }
+    if (SDL_GL_SetSwapInterval(1) != 0) rt_log("window: no vsync (%s)", SDL_GetError());
+    rt_log("window: SDL video driver %s", SDL_GetCurrentVideoDriver());
+    if (g_win.fullscreen) toggle_fullscreen();
+    win_pump();
+    return true;
+}
+void win_gl_destroy(void) {
+    if (s_glctx) { SDL_GL_MakeCurrent(s_sdl_win, NULL); SDL_GL_DeleteContext(s_glctx); s_glctx = NULL; }
+    if (s_sdl_win) { SDL_DestroyWindow(s_sdl_win); s_sdl_win = NULL; }
+    SDL_Quit(); /* (pad_quit leaves it to here on Linux) */
+}
+void win_client_size(int *w, int *h) {
+    SDL_GL_GetDrawableSize(s_sdl_win, w, h);
+    if (*w < 1) *w = 1;
+    if (*h < 1) *h = 1;
+}
+static bool wait_vblank(void) { return false; } /* (no display-driver wait here: vsync, else the timer) */
+#endif
 /* SwapBuffers with vsync on; when the driver does not wait (vsync forced off in its settings, some
  * windowed setups), the loop is held to the monitor's refresh rate here instead of spinning */
 static bool s_free_vi;
+#ifdef _WIN32
 /* The display's vertical blank, from the kernel display driver (gdi32's D3DKMT calls, what browsers
  * time their frames by): exact whatever the compositor or the GL driver's vsync setting does. Opened
  * for the monitor the window is on; false when it cannot be used (the timer limiter then). */
@@ -277,21 +448,33 @@ static bool wait_vblank(void) {
     fails = 0;
     return true;
 }
+#endif
 static unsigned s_slow_logs;
 void win_swap(void) {
+#ifdef _WIN32
     SwapBuffers(s_dc);
+#else
+    SDL_GL_SwapWindow(s_sdl_win);
+#endif
     static u64 last, period;
     if (!period) {
+        u64 vi = 1000000000ull * 1001 / 60000;
+#ifdef _WIN32
         /* The exact rate from the compositor (59.94 is 60000/1001); EnumDisplaySettings rounds it down to 59, and
          * holding the loop to 59 Hz made the game (59.94 frames a second) drop a frame about every second. Never
          * slower than the game's own frame period: a refresh rate under it can only drop game frames. */
         DWM_TIMING_INFO ti = {.cbSize = sizeof ti};
         DEVMODEA dm = {.dmSize = sizeof dm};
-        u64 vi = 1000000000ull * 1001 / 60000;
         if (SUCCEEDED(DwmGetCompositionTimingInfo(NULL, &ti)) && ti.rateRefresh.uiDenominator && ti.rateRefresh.uiNumerator > ti.rateRefresh.uiDenominator)
             period = 1000000000ull * ti.rateRefresh.uiDenominator / ti.rateRefresh.uiNumerator;
         else
             period = 1000000000ull / (EnumDisplaySettingsA(NULL, ENUM_CURRENT_SETTINGS, &dm) && dm.dmDisplayFrequency > 1 ? dm.dmDisplayFrequency : 60);
+#else
+        /* SDL2 rounds the rate to whole hertz: 59 is a 59.94 Hz screen (see above) */
+        SDL_DisplayMode dm;
+        int hz = SDL_GetWindowDisplayMode(s_sdl_win, &dm) == 0 && dm.refresh_rate > 1 ? dm.refresh_rate : 60;
+        period = hz == 59 ? vi : 1000000000ull / (u64)hz;
+#endif
         rt_log("display: %.3f Hz%s", 1e9 / (double)period, period > vi ? ", loop held at 59.94" : "");
         if (period > vi) period = vi;
     }
@@ -521,6 +704,7 @@ static void audio_fill(int16_t *out, int frames) {
         out[2 * i] = (int16_t)(l * s_avol >> 8), out[2 * i + 1] = (int16_t)(r * s_avol >> 8);
     }
 }
+#ifdef _WIN32
 static void audio_thread(void *arg) {
     (void)arg;
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
@@ -563,6 +747,33 @@ static void audio_thread(void *arg) {
         }
     }
 }
+#else
+/* Linux: SDL2 audio (PipeWire / PulseAudio / ALSA), its own thread calling this for each buffer */
+static void SDLCALL audio_cb(void *user, Uint8 *stream, int len) {
+    (void)user;
+    static u64 last;
+    u64 now = armGetSystemTick();
+    if (last && armTicksToNs(now - last) > (u64)s_aframes * 1000000000ull / 48000 * 3 / 2) g_audio_late_cb++;
+    last = now;
+    audio_fill((int16_t *)stream, len / 4);
+}
+static void audio_thread(void *arg) {
+    (void)arg;
+    s_avol = g_win.volume * 256 / 100;
+    s_aframes = g_win.latency == 0 ? 512 : g_win.latency == 2 ? 2048 : 1024; /* windows.ini latency: one buffer of this many frames */
+    if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) { rt_log("audio: SDL audio: %s", SDL_GetError()); return; }
+    SDL_AudioSpec want = {.freq = 48000, .format = AUDIO_S16SYS, .channels = 2, .samples = (Uint16)s_aframes, .callback = audio_cb}, have;
+    /* windows.ini audio_device: SDL's name for it (else the system's default) */
+    SDL_AudioDeviceID dev = SDL_OpenAudioDevice(g_win.audio_dev[0] ? g_win.audio_dev : NULL, 0, &want, &have, 0);
+    if (!dev && g_win.audio_dev[0]) {
+        rt_log("audio: \"%s\" not found, using the default device", g_win.audio_dev);
+        dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
+    }
+    if (!dev) { rt_log("audio: SDL_OpenAudioDevice failed: %s", SDL_GetError()); return; }
+    SDL_PauseAudioDevice(dev, 0);
+    rt_log("audio: SDL %s 48 kHz, %d frames a buffer, volume %d%%", SDL_GetCurrentAudioDriver(), have.samples, g_win.volume);
+}
+#endif
 
 /* ---- pads -> the game (the parts of main_switch.c update_pads that apply to these controllers) ---- */
 /* Debug: while config/battle_test exists, "KIND STARTS" (as main_switch.c): A all the way into 1-player battles of
@@ -770,6 +981,7 @@ static float render_scale(int h) {
 static unsigned subst_texture(unsigned id) { return id >= GX_SUBST_CHARPACK ? charpack_art_texture(id) : pause_art_texture(id); }
 
 /* the folder of the .exe becomes the working directory (the disc and the folders are there) */
+#ifdef _WIN32
 static void go_home(void) {
     char p[MAX_PATH];
     DWORD n = GetModuleFileNameA(NULL, p, sizeof p);
@@ -777,11 +989,30 @@ static void go_home(void) {
     char *s = strrchr(p, '\\');
     if (s) *s = 0, SetCurrentDirectoryA(p);
 }
+#else
+/* Linux: the program's own path, which for an AppImage is the .AppImage file (APPIMAGE), not its mount */
+static bool self_path(char *p, size_t cap) {
+    const char *ai = getenv("APPIMAGE");
+    if (ai && ai[0] && strlen(ai) < cap) { snprintf(p, cap, "%s", ai); return true; }
+    ssize_t n = readlink("/proc/self/exe", p, cap - 1);
+    if (n <= 0) return false;
+    p[n] = 0;
+    return true;
+}
+static void go_home(void) {
+    char p[MAX_PATH];
+    if (!self_path(p, sizeof p)) return;
+    char *s = strrchr(p, '/');
+    if (s && s != p) *s = 0;
+    if (chdir(p) != 0) fprintf(stderr, "chdir %s failed\n", p);
+}
+#endif
 
 /* RESTART NOW (MODS, LAN): menu.c quits the game, and once everything is closed and flushed main()
  * starts this .exe again with the same arguments plus --play (no launcher), from the same folder */
 static bool s_relaunch;
 bool update_relaunch(void) { s_relaunch = true; return true; }
+#ifdef _WIN32
 static void relaunch(void) {
     wchar_t exe[MAX_PATH], cmd[32768];
     DWORD n = GetModuleFileNameW(NULL, exe, MAX_PATH);
@@ -794,6 +1025,24 @@ static void relaunch(void) {
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
 }
+#else
+static char **s_argv;
+static int s_argc;
+static void relaunch(void) {
+    static char exe[MAX_PATH];
+    if (!self_path(exe, sizeof exe)) { rt_log("restart: no program path"); return; }
+    char **av = calloc((size_t)s_argc + 2, sizeof *av);
+    if (!av) return;
+    av[0] = exe;
+    for (int i = 1; i < s_argc; i++) av[i] = s_argv[i];
+    av[s_argc > 0 ? s_argc : 1] = "--play";
+    rt_log("restart: %s", exe);
+    diag_flush();
+    fflush(stderr);
+    execv(exe, av); /* (replaces this process: every other thread ends with it) */
+    rt_log("restart: execv failed (%d)", errno);
+}
+#endif
 
 int main(int argc, char **argv) {
     /* MKDD-NX.exe <disc image>: that one instead of the one next to the .exe (made absolute first) */
@@ -801,7 +1050,12 @@ int main(int argc, char **argv) {
      * --kbd-players N: the keyboard plays as players 1-N too (testing split screen),
      * --hud-log N: log the race HUD's pictures at race frame N (mkdd.log, "hudlog") */
     static char arg_disc[MAX_PATH];
+#ifdef _WIN32
     bool want_launcher = GetAsyncKeyState(VK_SHIFT) < 0, no_launcher = false;
+#else
+    bool want_launcher = false, no_launcher = true; /* (no launcher on Linux) */
+    s_argc = argc, s_argv = argv;
+#endif
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--launcher")) want_launcher = true;
         else if (!strcmp(argv[i], "--play")) no_launcher = true;
@@ -814,11 +1068,17 @@ int main(int argc, char **argv) {
             int n = atoi(argv[++i]);
             g_hud_log = n > 0 ? (uint32_t)n : 0;
         }
+#ifdef _WIN32
         else if (!GetFullPathNameA(argv[i], sizeof arg_disc, arg_disc, NULL)) arg_disc[0] = 0;
+#else
+        else if (!realpath(argv[i], arg_disc)) snprintf(arg_disc, sizeof arg_disc, "%s", argv[i]);
+#endif
     }
     go_home();
-    SetUnhandledExceptionFilter(crash_handler);
+    crash_install();
+#ifdef _WIN32
     timeBeginPeriod(1);
+#endif
     update_init(NULL);
     _mkdir(LOG_DIR), _mkdir(CFG_DIR), _mkdir(SAVE_DIR), _mkdir(MODS_DIR), _mkdir(MODS_DIR "/characters"), _mkdir(MODS_DIR "/karts");
     s_boot_tick = armGetSystemTick();
@@ -835,7 +1095,11 @@ int main(int argc, char **argv) {
     freopen(LOG_DIR "/stderr.log", "w", stderr);
     setvbuf(stderr, NULL, _IOFBF, 64 << 10);
     diag_set_log_file(LOG_DIR "/mkdd.log");
+#ifdef _WIN32
     rt_log("MKDD-NX %s (Windows x64), build %s", update_version(), g_build_stamp);
+#else
+    rt_log("MKDD-NX %s (Linux x64), build %s", update_version(), g_build_stamp);
+#endif
     memcard_set_path(SAVE_DIR "/slotA.bin");
     settings_load(CFG_DIR "/settings.ini");
     color_load(CFG_DIR "/color.ini");
@@ -863,7 +1127,12 @@ int main(int argc, char **argv) {
     snprintf(g_lan_peer, sizeof g_lan_peer, "%s", g_set.lan_peer);
 
     if (!gfx_open(g_win.win_w, g_win.win_h)) {
+#ifdef _WIN32
         MessageBoxA(NULL, "Could not open the window (see logs/mkdd.log).", APP_TITLE, MB_ICONERROR);
+#else
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, APP_TITLE, "Could not open the window (see logs/mkdd.log).", NULL);
+#endif
+        diag_flush();
         return 1;
     }
     rt_log("%s", gfx_describe());
@@ -873,7 +1142,7 @@ int main(int argc, char **argv) {
     screen("LOOKING FOR THE DISC IMAGE", NULL, 0.05f);
     if (arg_disc[0]) snprintf(disc, sizeof disc, "%s", arg_disc), rt_log("disc: using %s (command line)", disc);
     else if (g_win.disc[0] && access(g_win.disc, R_OK) == 0) snprintf(disc, sizeof disc, "%s", g_win.disc), rt_log("disc: using %s (launcher)", disc);
-    else if (!find_disc(".", disc, sizeof disc)) fatal("NO DISC IMAGE FOUND", "PUT YOUR GM4E01 .ISO OR .RVZ NEXT TO MKDD-NX.EXE");
+    else if (!find_disc(".", disc, sizeof disc)) fatal("NO DISC IMAGE FOUND", SW_EXE("PUT YOUR GM4E01 .ISO OR .RVZ NEXT TO MKDD-NX.EXE", "PUT YOUR GM4E01 .ISO OR .RVZ NEXT TO THE APPIMAGE"));
     if (disc_open(disc, err, sizeof err)) {
         menu_font_load();
         trickpak_install(); /* the Trick Style files, on the first start of a new pack (runtime/trickpak.c) */
@@ -918,7 +1187,7 @@ int main(int argc, char **argv) {
         bool paused = menu_is_open();
         g_pad_hold = paused && !g_lan_play;
         rumble_update(paused);
-        if (menu_take_peer()) menu_open("LAN PEER: SET IT IN THE LAUNCHER (HOLD SHIFT AT START)");
+        if (menu_take_peer()) menu_open(SW_EXE("LAN PEER: SET IT IN THE LAUNCHER (HOLD SHIFT AT START)", "LAN PEER: SET LAN_PEER IN CONFIG/SETTINGS.INI"));
         (void)menu_take_controllers(); /* (no controller screen on Windows) */
         if (menu_take_fullscreen()) toggle_fullscreen();
         bool title = m_read_be(0x803C9CE0u, 4) == 0, wide = g_set.wide && !title;

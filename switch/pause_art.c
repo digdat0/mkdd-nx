@@ -12,7 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#ifdef _WIN32
+#ifndef __SWITCH__
 #include "../win/nx_compat.h" /* the Windows build (win/) */
 #else
 #include <switch.h>
