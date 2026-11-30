@@ -705,17 +705,25 @@ static void tev_finish(TevProg *t, unsigned idx) {
     u64map_put(&R.tev, t->key, ok ? idx + 1 : 0);
 }
 /* TEV programs the driver finished linking on its threads */
-static void collect_jobs(void) {
+/* force: finish every pending program now (glGetProgramiv(GL_LINK_STATUS) waits for each) */
+static void collect_jobs_ex(bool force) {
     if (!R.pending.len) return;
     for (unsigned i = 0; i < R.nprogs; i++) {
         TevProg *t = &R.progs[i];
         if (t->done) continue;
-        GLint c = 0;
-        glGetProgramiv(t->prog, GL_COMPLETION_STATUS_ARB, &c);
+        GLint c = force;
+        if (!c) glGetProgramiv(t->prog, GL_COMPLETION_STATUS_ARB, &c);
         if (!c) continue;
         u64map_del(&R.pending, t->key);
         tev_finish(t, i);
     }
+}
+static void collect_jobs(void) { collect_jobs_ex(false); }
+/* programs still being compiled or loaded (R.pending.len is no count: deleted slots stay in it) */
+static unsigned pending_left(void) {
+    unsigned n = 0;
+    for (unsigned i = 0; i < R.nprogs; i++) n += !R.progs[i].done;
+    return n;
 }
 
 /* Specialised fragment shader for a batch (its program, linked with R.vs), or 0: the uber shader. */
@@ -801,12 +809,21 @@ void render_shader_cache(const char *path, void (*progress)(unsigned done, unsig
             tev_program(&t);
             if (progress && !D.parallel && (i % 8 == 0 || i + 1 == total)) progress(i + 1, total);
         }
-        for (uint64_t last = 0; R.pending.len;) {
+        /* a driver that never reports completion can't hang the start: after 5 s without progress the rest
+         * are waited for one by one */
+        for (uint64_t last = 0, moved = plat_now_ns(), left = pending_left(); left;) {
             collect_jobs();
             uint64_t now = plat_now_ns();
+            unsigned n = pending_left();
+            if (n != left) left = n, moved = now;
+            else if (now - moved > 5000000000ull) {
+                rt_log("render: %u shaders never reported completion: waiting for each", (unsigned)left);
+                collect_jobs_ex(true);
+                left = pending_left();
+            }
             if (progress && now - last > 16000000u) {
                 last = now;
-                progress(total - (R.pending.len < total ? (unsigned)R.pending.len : total), total);
+                progress(total - (left < total ? left : total), total);
             }
             plat_sleep_ns(1000000);
         }
