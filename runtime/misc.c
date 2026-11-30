@@ -6,7 +6,7 @@
 #include "rt.h"
 #include "native.h"
 
-/* ---- audio: AI DMA buffers (interleaved stereo s16 big-endian) -> host stream ----
+/* ---- audio: AI DMA buffers (interleaved stereo s16 big-endian, right first) -> host stream ----
  * The game delivers audio in bursts while the host pulls at a steady rate. A jitter buffer
  * absorbs that: playback starts once TARGET_MS is queued, an underrun outputs silence and
  * re-primes, and the consumer nudges its rate (+-0.5 %) to keep the queue near the target.
@@ -41,8 +41,9 @@ void audio_push_be(const uint8_t *b, size_t n, uint32_t rate) {
     for (size_t i = 0; i + 4 <= n; i += 4) {
         if (s_qlen >= QCAP) { s_qhead = (s_qhead + 1) % QCAP; s_qlen--; }
         size_t t = (s_qhead + s_qlen) % QCAP;
-        s_q[t][0] = (int16_t)(b[i] << 8 | b[i + 1]);
-        s_q[t][1] = (int16_t)(b[i + 2] << 8 | b[i + 3]);
+        /* the AI DMA frame holds right then left (like Dolphin's mixer reads it); the queue is left, right */
+        s_q[t][1] = (int16_t)(b[i] << 8 | b[i + 1]);
+        s_q[t][0] = (int16_t)(b[i + 2] << 8 | b[i + 3]);
         s_qlen++;
     }
     while (s_qlen > max) { s_qhead = (s_qhead + 1) % QCAP; s_qlen--; }

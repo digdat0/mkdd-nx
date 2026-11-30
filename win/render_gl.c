@@ -249,7 +249,9 @@ static void cache_put(uint64_t key, GLuint prog) {
     }
     free(b);
 }
-static GLuint prog_from_cache(uint64_t key) {
+/* glProgramBinary from the cache without waiting for it (with parallel compile the driver may load it on
+ * its threads; AMD takes ~0.25 s each), or 0: not cached */
+static GLuint prog_cache_start(uint64_t key) {
     uint64_t off;
     if (!u64map_get(&C.map, key, &off)) return 0;
     uint32_t fmt, sz;
@@ -257,12 +259,20 @@ static GLuint prog_from_cache(uint64_t key) {
     memcpy(&sz, C.data + off - 4, 4);
     GLuint p = glCreateProgram();
     glProgramBinary(p, fmt, C.data + off, (GLsizei)sz);
+    return p;
+}
+/* a loaded binary usable? false: deleted (another driver version: linked again from source) */
+static bool prog_cache_check(GLuint p, uint64_t key) {
     GLint ok = 0;
     glGetProgramiv(p, GL_LINK_STATUS, &ok);
-    if (ok) return p;
-    glDeleteProgram(p); /* another driver version: linked again from source */
+    if (ok) return true;
+    glDeleteProgram(p);
     u64map_del(&C.map, key);
-    return 0;
+    return false;
+}
+static GLuint prog_from_cache(uint64_t key) {
+    GLuint p = prog_cache_start(key);
+    return p && prog_cache_check(p, key) ? p : 0;
 }
 static GLuint prog_link_start(const Shd *vs, const Shd *fs) {
     GLuint p = glCreateProgram();
@@ -327,7 +337,7 @@ typedef struct { uint32_t id, w, h, addr; uint64_t used; } Target;
 #define CHANS_BC1 8
 typedef struct { uint32_t id; uint16_t subst; uint8_t wrap_s, wrap_t, chans, hd, movie, enh_set, levels; bool linear; uint64_t used, key; uint32_t w, h, hd_bytes, enh_gen; } GlTexture;
 /* a TEV fragment shader: prog = linked with R.vs (0 while compiling or failed) */
-typedef struct { Shd fs; GLuint prog; uint64_t key; bool done; } TevProg;
+typedef struct { Shd fs; GLuint prog; uint64_t key; bool done, cached; } TevProg; /* cached: prog from glprog.bin */
 
 static struct {
     Shd vs, fs_uber, vs_full, fs_copy, fs_copy_half, fs_copy_alpha, fs_blit, fs_blit_shrink, fs_deblock, fs_luma, fs_chroma, fs_mirror;
@@ -660,7 +670,8 @@ void gfx_ui_draw(const GfxUiBatch *b, unsigned n, GfxTex tex) {
 void gfx_ui_end(void) {}
 
 /* ---- renderer ---- */
-static bool tev_compile_now; /* render_shader_cache: wait for each compile */
+static bool tev_batch; /* render_shader_cache: no per-frame limit, states not written again */
+static unsigned s_bin_hits, s_bin_bad; /* glprog.bin programs loaded / rejected by the driver */
 static FILE *s_states;       /* shaders.bin: the TEV states seen, for the next boot */
 #define CACHE_MAGIC 0x4D4B5456u /* "MKTV" */
 
@@ -678,6 +689,14 @@ static TevProg *tev_new(uint64_t gkey) {
 }
 /* a TEV program whose link finished: usable, or failed */
 static void tev_finish(TevProg *t, unsigned idx) {
+    if (t->cached) {
+        t->done = true;
+        if (prog_cache_check(t->prog, pair_key(&R.vs, &t->fs))) { u64map_put(&R.tev, t->key, idx + 1); return; }
+        t->prog = 0; /* rejected: compiled from source on the next request (this slot stays unused) */
+        s_bin_bad++;
+        u64map_del(&R.tev, t->key);
+        return;
+    }
     uint64_t pk = pair_key(&R.vs, &t->fs);
     bool ok = prog_link_check(t->prog, pk, "TEV program");
     if (!ok) { glDeleteProgram(t->prog); t->prog = 0; }
@@ -705,7 +724,7 @@ static GLuint tev_program(const TevState *t) {
     if (u64map_get(&R.tev, gkey, &v)) return v ? R.progs[v - 1].prog : 0;
     if (u64map_get(&R.pending, gkey, NULL)) return 0;
     /* without the driver's compile threads, a few a frame (the uber shader draws the rest) */
-    if (!D.parallel && !tev_compile_now && R.compiles_this_frame >= 2) return 0;
+    if (!D.parallel && !tev_batch && R.compiles_this_frame >= 2) return 0;
     static char src[65536];
     if (!tev_gen_fs(t, src, sizeof src)) { u64map_put(&R.tev, gkey, 0); return 0; }
     uint64_t t0 = plat_now_ns();
@@ -717,18 +736,25 @@ static GLuint tev_program(const TevState *t) {
     p->fs.key = shader_key(true, gs);
     p->fs.frag = true;
     free(gs);
-    GLuint cached = prog_from_cache(pair_key(&R.vs, &p->fs));
+    GLuint cached = prog_cache_start(pair_key(&R.vs, &p->fs));
     if (cached) {
-        p->prog = cached, p->done = true;
-        u64map_put(&R.tev, gkey, idx + 1);
+        s_bin_hits++;
+        p->prog = cached, p->cached = true;
+        if (D.parallel) { /* checked once the driver finished it (collect_jobs) */
+            u64map_put(&R.pending, gkey, idx + 1);
+            s_compile_ns += plat_now_ns() - t0;
+            return 0;
+        }
+        tev_finish(p, idx);
         s_compile_ns += plat_now_ns() - t0;
-        return cached;
+        if (p->prog) return p->prog;
+        p->done = p->cached = false; /* rejected: compiled from source in this slot */
     }
-    if (s_states && !tev_compile_now) { fwrite(t, sizeof *t, 1, s_states); fflush(s_states); }
+    if (s_states && !tev_batch) { fwrite(t, sizeof *t, 1, s_states); fflush(s_states); }
     R.compiles_this_frame++;
     if (!shd_start(&p->fs, true, src)) { p->done = true; u64map_put(&R.tev, gkey, 0); return 0; }
     p->prog = prog_link_start(&R.vs, &p->fs);
-    if (D.parallel && !tev_compile_now) {
+    if (D.parallel) {
         u64map_put(&R.pending, gkey, idx + 1);
         s_compile_ns += plat_now_ns() - t0;
         return 0;
@@ -764,18 +790,34 @@ void render_shader_cache(const char *path, void (*progress)(unsigned done, unsig
     bool valid = d && size >= 8 && !memcmp(d, hdr, 8);
     unsigned total = valid ? (unsigned)((size - 8) / sizeof(TevState)) : 0, before = R.nprogs;
     uint64_t t0 = plat_now_ns();
-    tev_compile_now = true;
-    for (unsigned i = 0; i < total; i++) {
-        TevState t;
-        memcpy(&t, d + 8 + (size_t)i * sizeof t, sizeof t);
-        tev_program(&t);
-        if (progress && (i % 8 == 0 || i + 1 == total)) progress(i + 1, total);
+    tev_batch = true;
+    /* all started at once so the driver's compile threads work on them together, then waited for; a second
+     * round compiles from source the binaries the driver rejected */
+    for (int round = 0; round < 2; round++) {
+        unsigned bad = s_bin_bad;
+        for (unsigned i = 0; i < total; i++) {
+            TevState t;
+            memcpy(&t, d + 8 + (size_t)i * sizeof t, sizeof t);
+            tev_program(&t);
+            if (progress && !D.parallel && (i % 8 == 0 || i + 1 == total)) progress(i + 1, total);
+        }
+        for (uint64_t last = 0; R.pending.len;) {
+            collect_jobs();
+            uint64_t now = plat_now_ns();
+            if (progress && now - last > 16000000u) {
+                last = now;
+                progress(total - (R.pending.len < total ? (unsigned)R.pending.len : total), total);
+            }
+            plat_sleep_ns(1000000);
+        }
+        if (s_bin_bad == bad) break;
     }
-    tev_compile_now = false;
+    tev_batch = false;
     free(d);
     s_states = fopen(path, valid ? "ab" : "wb");
     if (s_states && !valid) { fwrite(hdr, 8, 1, s_states); fflush(s_states); }
-    rt_log("render: %u cached TEV states, %u shaders ready in %.1f s", total, R.nprogs - before, (double)(plat_now_ns() - t0) / 1e9);
+    rt_log("render: %u cached TEV states, %u shaders ready in %.1f s (%u from the program cache, %u rejected by the driver)",
+           total, R.nprogs - before, (double)(plat_now_ns() - t0) / 1e9, s_bin_hits, s_bin_bad);
 }
 
 static struct { bool on, clear; uint32_t src[2], size[2]; float gamma; unsigned seen, direct; } s_direct;
