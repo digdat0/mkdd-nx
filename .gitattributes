@@ -1,3 +1,4 @@
 # shell scripts run in Linux / WSL (and AppRun inside the AppImage): keep LF on Windows checkouts
 *.sh text eol=lf
 win/appimage/AppRun text eol=lf
+win/appimage/*.desktop text eol=lf
