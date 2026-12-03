@@ -620,6 +620,87 @@ static void shader_progress(unsigned done, unsigned total) {
     snprintf(line, sizeof line, "PREPARING SHADERS %u / %u", done, total);
     screen(line, NULL, 0.3f + 0.25f * (float)done / (float)(total ? total : 1));
 }
+/* ---- mod install at start: an .xdelta / .xd3 / .vcdiff patch in mods/ becomes mods/<key>, as on the
+ * Switch (main_switch.c install_mods). The only way on Linux (no launcher); on Windows it saves a trip to
+ * the launcher. Files already installed (a mods/<key>/source.txt names them) or no mod this build knows
+ * (config/mods_seen.txt) are skipped without reading them again. Needs the disc open. */
+static bool pc_file_listed(const char *list, const char *name, long long size, bool seen) {
+    FILE *f = fopen(list, "r");
+    if (!f) return false;
+    char line[640], want[400];
+    if (seen) snprintf(want, sizeof want, "%.255s %lld", name, size);
+    bool hit = false;
+    if (!seen) {
+        char a[256], b[64];
+        if (fgets(a, sizeof a, f) && fgets(b, sizeof b, f)) {
+            a[strcspn(a, "\r\n")] = 0, b[strcspn(b, "\r\n")] = 0;
+            hit = !strcmp(a, name) && atoll(b) == size;
+        }
+    } else
+        while (!hit && fgets(line, sizeof line, f)) line[strcspn(line, "\r\n")] = 0, hit = !strcmp(line, want);
+    fclose(f);
+    return hit;
+}
+static bool pc_install_progress(void *ud, uint64_t done, uint64_t total) {
+    static uint64_t shown;
+    uint64_t now = plat_now_ns();
+    if (now - shown > 50000000u) {
+        shown = now;
+        char line[64];
+        snprintf(line, sizeof line, "%u%%", total ? (unsigned)(done * 100 / total) : 0);
+        screen((const char *)ud, line, total ? (float)done / (float)total : 0.f);
+    }
+    return !s_closed;
+}
+static void pc_install_mods(void) {
+    DIR *d = opendir(MODS_DIR);
+    if (!d) return;
+    char names[16][256];
+    int count = 0;
+    struct dirent *e;
+    while ((e = readdir(d)) && count < 16) {
+        const char *dot = strrchr(e->d_name, '.');
+        if (dot && (!strcasecmp(dot, ".xdelta") || !strcasecmp(dot, ".xd3") || !strcasecmp(dot, ".vcdiff")))
+            snprintf(names[count++], sizeof names[0], "%s", e->d_name);
+    }
+    closedir(d);
+    for (int i = 0; i < count && !s_closed; i++) {
+        char path[512], err[256], title[96];
+        struct stat st;
+        snprintf(path, sizeof path, MODS_DIR "/%.255s", names[i]);
+        if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) continue;
+        bool done = pc_file_listed(CFG_DIR "/mods_seen.txt", names[i], (long long)st.st_size, true);
+        for (unsigned m = 0; m < MOD_COUNT && !done; m++) {
+            char src[300];
+            snprintf(src, sizeof src, MODS_DIR "/%s/source.txt", MODS[m].key);
+            done = pc_file_listed(src, names[i], (long long)st.st_size, false);
+        }
+        if (done) continue;
+        rt_log("install: checking %s (%lld bytes)", path, (long long)st.st_size);
+        screen("CHECKING A MOD FILE", names[i], 0.05f);
+        unsigned n = mod_identify(path, err, sizeof err);
+        if (!n) {
+            rt_log("install: %s: %s", names[i], err);
+            FILE *f = fopen(CFG_DIR "/mods_seen.txt", "a");
+            if (f) fprintf(f, "%s %lld\n", names[i], (long long)st.st_size), fclose(f);
+            continue;
+        }
+        const ModInfo *mi = &MODS[n - 1];
+        char out[300];
+        snprintf(out, sizeof out, MODS_DIR "/%s", mi->key);
+        snprintf(title, sizeof title, "INSTALLING %s", mi->name);
+        for (char *c = title; *c; c++) *c = (char)toupper((unsigned char)*c);
+        rt_log("install: %s -> %s", names[i], out);
+        if (!mod_install(path, out, pc_install_progress, title, err, sizeof err)) {
+            rt_log("install: %s failed: %s", names[i], err);
+            continue;
+        }
+        rt_log("install: %s installed; playing it (Mods > Level pack)", mi->name);
+        snprintf(g_set.mod, sizeof g_set.mod, "%s", mi->key); /* play what was just installed, like the launcher */
+        settings_save();
+    }
+}
+
 static __attribute__((noreturn)) void fatal(const char *line1, const char *line2) {
     rt_log("fatal: %s / %s", line1, line2 ? line2 : "");
     diag_flush();
@@ -1145,6 +1226,7 @@ int main(int argc, char **argv) {
     else if (!find_disc(".", disc, sizeof disc)) fatal("NO DISC IMAGE FOUND", SW_EXE("PUT YOUR GM4E01 .ISO OR .RVZ NEXT TO MKDD-NX.EXE", "PUT YOUR GM4E01 .ISO OR .RVZ NEXT TO THE APPIMAGE"));
     if (disc_open(disc, err, sizeof err)) {
         menu_font_load();
+        pc_install_mods(); /* before mods_setup, so a mod installed now plays this start */
         trickpak_install(); /* the Trick Style files, on the first start of a new pack (runtime/trickpak.c) */
         static const ModsHost host = {MODS_DIR, SAVE_DIR, screen, offer_save_copy, NULL};
         s_mod_key = mods_setup(&host); /* ../switch/mods_setup.c */

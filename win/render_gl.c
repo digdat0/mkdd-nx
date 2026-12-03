@@ -803,11 +803,20 @@ void render_shader_cache(const char *path, void (*progress)(unsigned done, unsig
      * round compiles from source the binaries the driver rejected */
     for (int round = 0; round < 2; round++) {
         unsigned bad = s_bin_bad;
+        /* progress while starting them too: AMD's glProgramBinary loads each binary before it returns
+         * (~0.27 s), so this loop is most of the wait there; done = started - still pending */
+        uint64_t shown = 0;
         for (unsigned i = 0; i < total; i++) {
             TevState t;
             memcpy(&t, d + 8 + (size_t)i * sizeof t, sizeof t);
             tev_program(&t);
-            if (progress && !D.parallel && (i % 8 == 0 || i + 1 == total)) progress(i + 1, total);
+            uint64_t now = plat_now_ns();
+            if (progress && (now - shown > 16000000u || i + 1 == total)) {
+                shown = now;
+                if (D.parallel) collect_jobs();
+                unsigned p = pending_left();
+                progress(i + 1 > p ? i + 1 - p : 0, total);
+            }
         }
         /* a driver that never reports completion can't hang the start: after 5 s without progress the rest
          * are waited for one by one */

@@ -129,6 +129,15 @@ no launcher or in-game updater on Linux yet: new versions are downloaded from th
 launcher's settings (window, audio device, keyboard keys) are in `config/windows.ini`. On the Steam
 Deck, add the AppImage to Steam as a non-Steam game and start it from there.
 
+Nintendo's GameCube controller adapter (switch on **Wii U**) is read the way Dolphin reads it, so it
+works wherever it already works in Dolphin or a Melee launcher. If it has never been set up on this
+PC, install Dolphin's adapter rule once and replug the adapter:
+
+```
+echo 'SUBSYSTEM=="usb", ATTRS{idVendor}=="057e", ATTRS{idProduct}=="0337", TAG+="uaccess"' | sudo tee /etc/udev/rules.d/51-gcadapter.rules
+sudo udevadm control --reload-rules
+```
+
 The Linux build is new and has only had light testing. If something doesn't work, please open an
 issue on [GitHub](https://github.com/digdat0/mkdd-nx/issues) with your distro, GPU and the `logs`
 folder (see [Reporting bugs](#reporting-bugs)).

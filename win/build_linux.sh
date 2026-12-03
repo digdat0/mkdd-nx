@@ -50,7 +50,7 @@ GENF="$CF -w -fomit-frame-pointer"
 jobs=()
 newer_h() { [ -n "$(find ../runtime ../switch . "$HOME/mkdd-linux/version" -maxdepth 1 -name '*.h' -newer "$1" 2>/dev/null | head -1)" ]; }
 for f in ../runtime/*.c ../switch/tev_gen.c ../switch/menu.c ../switch/ui_font.c ../switch/pause_art.c ../switch/charpack_art.c \
-         ../switch/hdtex.c ../switch/mods_setup.c main_win.c render_gl.c gl_load.c update_linux.c pad_sdl.c wincfg.c; do
+         ../switch/hdtex.c ../switch/mods_setup.c main_win.c render_gl.c gl_load.c update_linux.c pad_sdl.c gcadapter_linux.c wincfg.c; do
     o=$OBJ/rt_$(basename "${f%.c}").o
     if [ ! -f "$o" ] || [ "$f" -nt "$o" ] || newer_h "$o"; then jobs+=("gcc $RTF -c $f -o $o"); fi
 done
