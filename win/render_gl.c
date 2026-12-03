@@ -523,7 +523,13 @@ bool gfx_open(int w, int h) {
     samplers_write();
     screen_create(w, h);
     for (int i = 0; i < NSLOT; i++) glGenQueries(3, D.slots[i].query);
-    cache_open("config/glprog.bin");
+    /* AMD's Windows driver loads program binaries far slower than it compiles (its own shader cache makes a
+     * second start 0.9 s from source vs 71 s from glprog.bin, issue #23): no program cache there */
+    const char *vendor = (const char *)glGetString(GL_VENDOR);
+    if (vendor && (strstr(vendor, "ATI") || strstr(vendor, "AMD"))) {
+        remove("config/glprog.bin");
+        rt_log("render: program cache off (AMD: its driver's own shader cache is faster)");
+    } else cache_open("config/glprog.bin");
     s_ui_ok = shader_get(&R_ui_vs, false, UI_VS, "ui-vs") && shader_get(&R_ui_fs, true, UI_FS, "ui-fs") && pair_prog(&R_ui_vs, &R_ui_fs);
     snprintf(D.describe, sizeof D.describe, "OpenGL %s, %s (%s), %dx%d; parallel shader compile %s, BC1 %s",
              (const char *)glGetString(GL_VERSION), (const char *)glGetString(GL_RENDERER), (const char *)glGetString(GL_VENDOR), w, h,
