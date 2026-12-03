@@ -965,10 +965,13 @@ static void update_pads(void) {
                     {HidNpadButton_A, PAD_A}, {HidNpadButton_B, PAD_B}, {HidNpadButton_X, PAD_X}, {HidNpadButton_Y, PAD_Y},
                     {HidNpadButton_ZR, PAD_TRIGGER_Z}, {HidNpadButton_L, PAD_TRIGGER_L}, {HidNpadButton_R, PAD_TRIGGER_R}, {HidNpadButton_Plus, PAD_START},
                 };
+                /* A / B / X / Y are left in b for BUTTON MAPPING below (same names on both controllers;
+                 * issue #24); Z / L / R / Start keep their own */
+                const u64 fixed = HidNpadButton_ZR | HidNpadButton_L | HidNpadButton_R | HidNpadButton_Plus;
                 for (size_t i = 0; i < sizeof GCL / sizeof *GCL; i++)
-                    if (pd->b & GCL[i].bit) s.button |= GCL[i].gc;
+                    if (pd->b & GCL[i].bit & fixed) s.button |= GCL[i].gc;
                 s.trigger_l = pd->lt, s.trigger_r = pd->rt;
-                b &= ~(pd->b & (HidNpadButton_A | HidNpadButton_B | HidNpadButton_X | HidNpadButton_Y | HidNpadButton_ZR | HidNpadButton_L | HidNpadButton_R | HidNpadButton_Plus));
+                b &= ~(pd->b & fixed);
             }
             for (int i = 0; i < GC_COUNT; i++)
                 if (b & map[i]) s.button |= GC_BITS[i];

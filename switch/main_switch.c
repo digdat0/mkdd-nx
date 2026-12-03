@@ -543,11 +543,12 @@ static void map_full(PadState *pad, u64 b, const uint64_t *map, PadStatus *p) {
 }
 
 /* GameCube controller (official adapter): its own layout, analog L/R. */
-static void map_gc(PadState *pad, u64 b, PadStatus *p) {
-    if (b & HidNpadButton_A) p->button |= PAD_A;
-    if (b & HidNpadButton_B) p->button |= PAD_B;
-    if (b & HidNpadButton_X) p->button |= PAD_X;
-    if (b & HidNpadButton_Y) p->button |= PAD_Y;
+/* A / B / X / Y go through BUTTON MAPPING (their names are the same on both controllers; issue #24),
+ * Z / L / R / Start keep their own (the map is in Switch buttons, and L / R are analog here) */
+static void map_gc(PadState *pad, u64 b, const uint64_t *map, PadStatus *p) {
+    u64 face = b & (HidNpadButton_A | HidNpadButton_B | HidNpadButton_X | HidNpadButton_Y);
+    for (int i = 0; i < GC_COUNT; i++)
+        if (face & map[i]) p->button |= GC_BITS[i];
     if (b & HidNpadButton_ZR) p->button |= PAD_TRIGGER_Z;
     if (b & HidNpadButton_L) p->button |= PAD_TRIGGER_L;
     if (b & HidNpadButton_R) p->button |= PAD_TRIGGER_R;
@@ -826,7 +827,7 @@ static void update_pads(void) {
                 if (m < 32767 * 6 / 10) flick[p] = 0;
                 trick |= flick[p] << 4 * p;
             }
-            if (st & HidNpadStyleTag_NpadGc) map_gc(pad, b, &s);
+            if (st & HidNpadStyleTag_NpadGc) map_gc(pad, b, map, &s);
             else if (single) map_buttons(b, pmap, &s);
             else {
                 map_full(pad, b, map, &s);
