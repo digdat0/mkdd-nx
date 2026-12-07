@@ -56,7 +56,7 @@ Out of respect for the creators of the level packs/mods and karts/characters (an
 
 - ModPack (~5gb): https://mega.nz/file/lU9AUCTC#ie06ylHubmseaxxXty86yR9pq8ZP8Hr1NYyeQ1CePqE
 - CharacterPack (~120mb): https://mega.nz/file/VAtiACBY#z0jx17eFgGhZPSsuRJFDgLzdrBHGrDV2bdCC_no6uoE
-- Kart Pack (~100mb): https://mega.nz/file/tcMjkASB#tyY1b4ykb7fvnB5EQc_enIPQes4isYyzfOMVXGiiK4w
+- Kart Pack (~100mb): https://mega.nz/file/EVcTWJJY#ng2ZDqrsLPgVV8Eoe45PoGh9YLtC2nIwFlm-UEjqCcE
 
 You can have up to 256 characters and 128 karts, so from the above you should be able to pick a good selection. You can use the MKDD-NX-Tools.exe to drop a bunch folders in at once (may take a few mins to load/process) and you can click through and preview them.
 
