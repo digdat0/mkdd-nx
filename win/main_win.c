@@ -457,8 +457,8 @@ void win_swap(void) {
     SDL_GL_SwapWindow(s_sdl_win);
 #endif
     static u64 last, period;
+    const u64 vi = 1000000000ull * 1001 / 60000; /* the game's frame, 59.94 Hz */
     if (!period) {
-        u64 vi = 1000000000ull * 1001 / 60000;
 #ifdef _WIN32
         /* The exact rate from the compositor (59.94 is 60000/1001); EnumDisplaySettings rounds it down to 59, and
          * holding the loop to 59 Hz made the game (59.94 frames a second) drop a frame about every second. Never
@@ -510,11 +510,22 @@ void win_swap(void) {
         }
     }
     last = now;
+    /* 120 / 180 / 240 Hz (and 119.88 ...): a whole number of refreshes per game frame, so the retrace
+     * is locked to every nth refresh, as a 60 Hz screen's to each one. On its own clock the game's
+     * frames landed on a 240 Hz screen 4 or 5 refreshes apart at random (uneven motion). */
+    u64 per = (vi + period / 2) / period;
+    u64 span = per * period;
+    bool whole = per >= 1 && per <= 8 && (span > vi ? span - vi : vi - span) < vi / 60; /* within ~1.7% */
     static bool locked;
-    bool lock = !s_free_vi && steady >= 60 && period > 16390000 && period < 16950000; /* 59-61 Hz */
-    if (lock != locked) rt_log("display: game retrace %s the screen's refresh", lock ? "locked to" : "on its own clock, not");
+    static u64 vi_last;
+    bool lock = !s_free_vi && steady >= 60 && whole && span > 16390000 && span < 16950000; /* 59-61 Hz game frames */
+    if (lock != locked) rt_log("display: game retrace %s the screen's refresh (every %u)", lock ? "locked to" : "on its own clock, not", (unsigned)per);
+    if (lock && !locked) vi_last = 0;
     locked = lock;
-    if (lock) sched_vi_host();
+    if (lock && (!vi_last || now - vi_last >= span - period / 2)) {
+        vi_last = now;
+        sched_vi_host();
+    }
 }
 
 /* ---- input: SDL2 controllers (pad_sdl.c) + the keyboard -> Switch button bits ---- */
