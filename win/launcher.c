@@ -718,7 +718,7 @@ static void browse_disc(void) {
 }
 
 /* ---- the window ---- */
-static const int WIN_SIZES[][2] = {{1280, 720}, {1600, 900}, {1920, 1080}, {2560, 1440}, {3840, 2160}};
+static const int WIN_SIZES[][2] = {{1280, 720}, {1600, 900}, {1920, 1080}, {2560, 1080}, {2560, 1440}, {3440, 1440}, {3840, 1600}, {3840, 2160}, {5120, 1440}};
 #define NSIZES (int)(sizeof WIN_SIZES / sizeof *WIN_SIZES)
 static const int RES_VALUES[] = {DOCKED_AUTO, DOCKED_NATIVE, DOCKED_1_5X, DOCKED_2X, DOCKED_3X, DOCKED_4X};
 static char s_devs[32][MAXPNAMELEN];
@@ -737,7 +737,9 @@ static void build(void) {
     note(P_GAME, "Your own Mario Kart: Double Dash!! (USA, GM4E01) as .iso, .gcm, .ciso or .rvz.", L, y, W - 20, 20), y += 36;
     discs_fill();
     heading(P_GAME, "Game", L, y), y += 26;
-    c_wide = toggle(P_GAME, "Widescreen (16:9)", g_set.wide, L, y, 280);
+    label(P_GAME, "Screen shape", L, y, 100);
+    static const char *const SHAPE[] = {"4:3", "16:9 widescreen", "21:9 ultrawide", "32:9 super ultrawide"};
+    c_wide = combo_list(P_GAME, L + 100, y, 180, SHAPE, 4, g_set.wide ? 1 + g_set.ultra % 3 : 0);
     label(P_GAME, "Frame rate counter", L + 300, y, 140);
     static const char *const FPS[] = {"Off", "FPS", "FPS and frame times"};
     c_fps = combo_list(P_GAME, L + 440, y, 180, FPS, 3, g_set.show_fps), y += 40;
@@ -784,7 +786,7 @@ static void build(void) {
     static const char *const ANISO[] = {"Normal", "Anisotropic 2x", "Anisotropic 4x", "Anisotropic 8x", "Anisotropic 16x"};
     c_aniso = combo_list(P_GFX, L + 180, y, 240, ANISO, 5, g_set.aniso), y += 34;
     static const char *const FOV[] = {"Normal (the game's)", "Wide", "Wider", "Widest", "Widest+"};
-    label(P_GFX, "Field of view, 16:9", L, y, 170);
+    label(P_GFX, "Field of view, wide", L, y, 170);
     c_fov169 = combo_list(P_GFX, L + 180, y, 240, FOV, 5, g_set.fov[1]), y += 34;
     label(P_GFX, "Field of view, 4:3", L, y, 170);
     c_fov43 = combo_list(P_GFX, L + 180, y, 240, FOV, 5, g_set.fov[0]), y += 40;
@@ -948,7 +950,11 @@ static void build(void) {
 
 /* PLAY: everything back into g_set / g_win, both files saved */
 static void apply(void) {
-    g_set.wide = checked(c_wide);
+    {
+        int shape = combo_get(c_wide);
+        g_set.wide = shape != 0;
+        if (shape) g_set.ultra = shape - 1;
+    }
     g_set.show_fps = combo_get(c_fps);
     g_set.lan = checked(c_lan);
     GetWindowTextA(c_peer, g_set.lan_peer, sizeof g_set.lan_peer);

@@ -10,6 +10,7 @@ enum { GC_A, GC_B, GC_X, GC_Y, GC_Z, GC_L, GC_R, GC_START, GC_COUNT, MAP_FP = GC
 typedef struct {
     bool wide;         /* 16:9: wider game camera, race HUD at the screen edges, menus 4:3 in the middle
                           (else 4:3 pillarboxed) */
+    int ultra;         /* PC: the widescreen's shape, 0 16:9, 1 21:9, 2 32:9 (the Switch is always 16:9) */
     int show_fps;      /* 0 off, 1 FPS, 2 FPS + frame times (GAME / GX / RENDER ms) */
     int rumble;        /* 0 off, 1 low, 2 high */
     bool unlock_all;   /* every character, kart, cup and mode, this session only (never saved) */
@@ -122,6 +123,10 @@ bool menu_is_open(void);
 /* Player chose CONTROLLERS: returns true once, the caller shows the system controller screen. */
 bool menu_take_controllers(void);
 bool menu_take_peer(void); /* LAN PEER picked: show the keyboard */
+/* The screen shape the game is drawn at in widescreen: 16:9, or on PC 21:9 / 32:9 (ultrawide). A
+ * 21:9 or 32:9 window close to that shape (3440 x 1440, 2560 x 1080, 5120 x 1440) gets its own exact
+ * shape, so it fills the screen with no thin bars. */
+float menu_wide_aspect(int w, int h);
 bool menu_take_fullscreen(void); /* FULL SCREEN picked (PC only): switch it */
 /* Draw the overlay (menu if open, FPS and perf line if enabled) over the default framebuffer. */
 void menu_draw(int w, int h, float fps, const char *perf);

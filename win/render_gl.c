@@ -1452,6 +1452,10 @@ static void tev_bytes(const TevState *t, uint8_t *b) {
     memcpy(b + 416, t->fog_color, 16);
 }
 
+/* the widescreen's shape: 16:9 or ultrawide; the 4:3 HUD squeeze follows it (0.25 at 16:9) */
+static float s_wide_aspect = 16.0f / 9.0f;
+static float hud_squeeze(void) { return 1.0f - (4.0f / 3.0f) / s_wide_aspect; }
+
 static void vs_params(float squeeze, float shift) {
     if (squeeze == R.squeeze && shift == R.shift_cur) return;
     R.squeeze = squeeze, R.shift_cur = shift;
@@ -1647,7 +1651,7 @@ bool render_update(float scale_in) {
         if (end > f->batches.len) end = f->batches.len;
         if (next < end) {
             bind_efb();
-            float sq = R.hud43 && k < ncopies && copies[k].xfb ? 0.25f : 0.0f;
+            float sq = R.hud43 && k < ncopies && copies[k].xfb ? hud_squeeze() : 0.0f;
             R.squeeze = -1; /* (the copy passes bound other blocks) */
             vs_params(sq, 0.0f);
             uint32_t cur_ub = ~0u;
@@ -1751,6 +1755,7 @@ bool render_update(float scale_in) {
 }
 
 void render_set_hud43(bool on) { R.hud43 = on; }
+void render_set_wide_aspect(float aspect) { s_wide_aspect = aspect > 1.4f && aspect < 4.0f ? aspect : 16.0f / 9.0f; }
 void render_set_backdrop(bool on) { R.backdrop = on; }
 void render_set_aniso(float level) {
     if (level > 16.0f) level = 16.0f;
@@ -1810,7 +1815,7 @@ uint64_t render_take_gpu_wait(void) { uint64_t v = R.gpu_wait_ns; R.gpu_wait_ns 
 
 void render_present(int w, int h, const float adj[3], bool wide) {
     float vw = (float)w, vh = (float)h;
-    float aspect = wide ? 16.0f / 9.0f : 4.0f / 3.0f;
+    float aspect = wide ? s_wide_aspect : 4.0f / 3.0f;
     if (vw / vh > aspect) vw = vh * aspect;
     else vh = vw / aspect;
     int vx = (int)(((float)w - vw) / 2), vy = (int)(((float)h - vh) / 2);

@@ -395,7 +395,9 @@ static const float ROW_W[ROWS] = {70, 33, 72 + LAP_DX, 108, 88.5f + SPEED_PAD, 7
 /* the mirror's right edge in layout units: mirror_draw's X1 (render_dk.c, render_gl.c: 97, or 190 squeezed
  * as the widescreen HUD's left side). Change them together */
 #define MIRROR_EDGE_43 97.0f
-#define MIRROR_EDGE_WIDE (608 * (0.5f + ((0.5f + (190.0f / 608 - 0.5f) * 0.75f - 0.125f) - 0.5f) / 0.75f))
+/* in the middle group's units: 190 squeezed by 1 - sq and moved to the left edge, back out of the middle's squeeze,
+ * which is 494 - 304 x the aspect scale (88.7 at 16:9; left of the screen, so never in the way, at 21:9 and 32:9) */
+#define MIRROR_EDGE_WIDE (494.0f - 304.0f * g_aspect_scale)
 static float s_row[ROWS];              /* ... where each starts this frame: the row is centred */
 static float s_item_ref[2][3];         /* the two items' frames last drawn: middle, scale */
 static float s_item_u[2] = {-0.5f, 0.5f}; /* ... their places in the panel (-0.5 left, 0.5 right): the game's larger (its front
@@ -1871,7 +1873,7 @@ uint64_t i_drawK2D__10K2DPictureFffffb(Ctx *c, uint8_t *M, ARGS) {
         } else if (shown) {
             /* sliding back: both places in the middle of the widescreen HUD (a side moves a
              * picture a third of the 4:3 width out, gx.c), then the game's at e = 0 */
-            float t = e * e * (3 - 2 * e), third = g_aspect_scale != 1.0f ? 608.0f / 6 : 0;
+            float t = e * e * (3 - 2 * e), third = g_aspect_scale != 1.0f ? 304.0f * (g_aspect_scale - 1.0f) : 0; /* 608 / 6 at 16:9 */
             float from = m[3] + third * (float)classic_side(m, w, h), to = mm[3] + third * (gz == 5 ? -1.0f : gz == 6 ? 1.0f : 0.0f);
             for (int k = 0; k < 12; k++) mm[k] = m[k] + (mm[k] - m[k]) * t;
             mm[3] = from + (to - from) * t;

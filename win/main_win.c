@@ -1053,9 +1053,15 @@ static void game_thread(void *arg) {
 }
 
 /* The game's render scale: DOCKED RESOLUTION (the menu's TV setting); AUTO fits the window height */
-static float render_scale(int h) {
+static float render_scale(int w, int h) {
     if (g_set.docked_res == DOCKED_AUTO) {
         float s = floorf((float)h / 480.0f * 4.0f) / 4.0f;
+        /* ultrawide: the 4:3 picture is stretched across the whole width, so it is rendered for the
+         * width as well (3440 x 1440: 4x, not 3x) */
+        if (g_set.wide && g_set.ultra) {
+            float sw = floorf((float)w / 640.0f * 4.0f) / 4.0f;
+            if (sw > s) s = sw;
+        }
         return s < 1.0f ? 1.0f : s > 4.0f ? 4.0f : s;
     }
     static const float SCALE[] = {[DOCKED_NATIVE] = 1.0f, [DOCKED_2X] = 2.0f, [DOCKED_1_5X] = 1.5f, [DOCKED_3X] = 3.0f, [DOCKED_4X] = 4.0f};
@@ -1276,7 +1282,15 @@ int main(int argc, char **argv) {
         (void)menu_take_controllers(); /* (no controller screen on Windows) */
         if (menu_take_fullscreen()) toggle_fullscreen();
         bool title = m_read_be(0x803C9CE0u, 4) == 0, wide = g_set.wide && !title;
-        g_aspect_scale = wide ? 4.0f / 3.0f : 1.0f;
+        {   /* the camera widens to the screen's shape: 16:9 or ultrawide (the window size of the last loop) */
+            static int sw = 16, sh = 9;
+            int cw = 0, chh = 0;
+            gfx_size(&cw, &chh);
+            if (cw > 0 && chh > 0) sw = cw, sh = chh;
+            float shape = menu_wide_aspect(sw, sh);
+            render_set_wide_aspect(shape);
+            g_aspect_scale = wide ? shape / (4.0f / 3.0f) : 1.0f;
+        }
         render_set_backdrop(g_set.wide && title);
         static const float FOV_SCALE[5] = {1.0f, 1.15f, 1.3f, 1.45f, 2.0f};
         g_fov_scale = FOV_SCALE[g_set.fov[g_set.wide] % 5];
@@ -1310,7 +1324,7 @@ int main(int argc, char **argv) {
         gfx_resize(ww, wh);
         int w, h;
         gfx_size(&w, &h);
-        float scale = render_scale(h);
+        float scale = render_scale(w, h);
         {
             static int last_w, last_h, last_scale;
             if (w != last_w || h != last_h || (int)(scale * 100) != last_scale) {

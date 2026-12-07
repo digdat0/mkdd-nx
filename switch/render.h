@@ -10,6 +10,9 @@ bool render_update(float scale);
  * wide: the game camera is widened to match, see g_aspect_scale). */
 /* 16:9: draw the 2D layer at 4:3, the race HUD at the screen edges and the rest in the middle. */
 void render_set_hud43(bool on);
+/* PC: the widescreen's shape (width / height: 16:9, or 21:9 / 32:9 ultrawide). The 2D layer is
+ * narrowed to 4:3 by 1 - (4/3) / shape, the picture stretched to the shape (render_gl.c only). */
+void render_set_wide_aspect(float aspect);
 /* A second picture drawn right below a substituted one (same draw, one 32-unit line of the 2D
  * layout lower), by substitution id; 0 = none. */
 void render_set_below(unsigned (*texture)(unsigned id));

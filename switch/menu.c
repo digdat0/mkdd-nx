@@ -149,6 +149,19 @@ static int map_fix(const char **name) {
     return n;
 }
 
+float menu_wide_aspect(int w, int h) {
+    float win = h > 0 ? (float)w / (float)h : 16.0f / 9.0f;
+#ifndef __SWITCH__
+    switch (g_set.ultra % 3) {
+    case 1: return win >= 2.25f && win <= 2.5f ? win : 64.0f / 27.0f;  /* 21:9 (2560 x 1080 is 64:27, 3440 x 1440 43:18) */
+    case 2: return win >= 3.4f && win <= 3.7f ? win : 32.0f / 9.0f;    /* 32:9 */
+    default: break;
+    }
+#endif
+    (void)win;
+    return 16.0f / 9.0f;
+}
+
 /* ---- settings.ini ---- */
 /* first person's eye (CAMERA VIEW's page): above and ahead of the driver's head, degrees down */
 #define DRV_UP 0
@@ -159,6 +172,7 @@ static int map_fix(const char **name) {
 #define KART_TILT 0
 static void defaults(void) {
     g_set.wide = true;
+    g_set.ultra = 0;
     g_set.show_fps = 0;
     g_set.rumble = 1; /* low: the game's own Rumble option then works as players expect */
     g_set.unlock_all = false;
@@ -227,9 +241,9 @@ static void apply_logging(void) {
 
 /* what a report needs to know (from loading and each save; an unchanged line is dropped by rt_log) */
 static void settings_log(void) {
-    rt_log("settings: 16:9 %d, fov %d / %d, fps %d, logging %d, rumble %d, unlock all %d, res docked %d handheld %d, aniso %d, hd %d, "
+    rt_log("settings: 16:9 %d (shape %d), fov %d / %d, fps %d, logging %d, rumble %d, unlock all %d, res docked %d handheld %d, aniso %d, hd %d, "
            "mod %s, characters %d, stereo music %d, extra karts %d, clocks %d, camera %d, any kart %d, laps %d, multi-thread cpu %d, single battle %d, battle karts %d, bomb hits %d, vs karts %d, split %d, lan %d",
-           g_set.wide, g_set.fov[0], g_set.fov[1], g_set.show_fps, g_set.logging, g_set.rumble, g_set.unlock_all, g_set.docked_res, g_set.handheld_res,
+           g_set.wide, g_set.ultra, g_set.fov[0], g_set.fov[1], g_set.show_fps, g_set.logging, g_set.rumble, g_set.unlock_all, g_set.docked_res, g_set.handheld_res,
            g_set.aniso, g_set.hd_textures, g_set.mod, g_set.characters, g_set.audio, g_set.karts, g_set.game_clocks, g_set.camera, g_set.any_kart, g_set.laps, g_set.mt_cpu,
            g_set.battle_cpus, g_set.battle_karts, g_set.bomb_hits, g_set.vs_karts, g_set.vsplit, g_set.lan);
 }
@@ -271,6 +285,7 @@ void settings_load(const char *path) {
         }
         /* display: 0 = 4:3, otherwise 16:9 (older builds: 1 stretched, 2 wide view; "widescreen" before 0814) */
         if (!strcmp(k, "display") || !strcmp(k, "widescreen")) g_set.wide = atoi(v) != 0;
+        else if (!strcmp(k, "ultrawide")) g_set.ultra = atoi(v) < 0 || atoi(v) > 2 ? 0 : atoi(v);
         else if (!strcmp(k, "show_fps")) g_set.show_fps = atoi(v) < 0 ? 0 : atoi(v) > 2 ? 2 : atoi(v);
         else if (!strcmp(k, "rumble")) g_set.rumble = atoi(v) < 0 ? 0 : atoi(v) > 2 ? 2 : atoi(v);
         else if (!strcmp(k, "unlock_all")) g_set.unlock_all = atoi(v) != 0;
@@ -412,6 +427,7 @@ void settings_save(void) {
             "docked_res=%d\nprofiler=%d\nmod=%s\nhandheld_res=%d\nhud_hide=%u\nhud_style=%d\nspeed_kmh=%d\ncamera_view=%d\ndriver_eye_up=%d\ndriver_eye_forward=%d\ndriver_tilt=%d\nkart_add_up=%d\nkart_add_forward=%d\nkart_add_tilt=%d\nany_kart=%d\n", g_set.wide, g_set.show_fps,
             g_set.logging, g_set.rumble, g_set.unlock_all, g_set.hd_textures, g_set.fov[0], g_set.fov[1], g_set.aniso, g_set.border, g_set.docked_res,
             g_set.profiler, g_set.mod, g_set.handheld_res, g_set.hud_hide, g_set.hud_style, g_set.speed_kmh, g_set.camera, g_set.drv_up, g_set.drv_forward, g_set.drv_tilt, g_set.kart_up, g_set.kart_forward, g_set.kart_tilt, g_set.any_kart);
+    fprintf(f, "ultrawide=%d\n", g_set.ultra); /* PC only: the Switch keeps it as it is */
     fprintf(f, "gpu_test=%d\n", g_set.gpu_test);
     fprintf(f, "language=%s\n", LANG_NAMES[g_set.language > 0 && g_set.language < LANG_COUNT ? g_set.language : 0]);
     fprintf(f, "menu_hold=%d\n", g_set.menu_hold);
@@ -1019,7 +1035,19 @@ bool menu_input(const uint64_t down_[4], const uint64_t held_[4], bool *quit) {
     }
     if (s_page == PAGE_GFX && (ok || side)) {
         switch (row_item(PAGE_GFX, *sel)) {
-        case G_WIDE: g_set.wide = !g_set.wide; settings_save(); break;
+        case G_WIDE:
+#ifndef __SWITCH__
+        {   /* PC: 4:3, 16:9, 21:9, 32:9 */
+            int m = g_set.wide ? 1 + (g_set.ultra % 3) : 0;
+            m = (m + (left ? 3 : 1)) % 4;
+            g_set.wide = m != 0;
+            if (m) g_set.ultra = m - 1;
+        }
+#else
+            g_set.wide = !g_set.wide;
+#endif
+            settings_save();
+            break;
         case G_FULL: s_want_fullscreen = true; break;
         case G_COLOR:
             if (ok) { s_page = PAGE_COLOR; s_sel[PAGE_COLOR] = 0; }
@@ -1718,7 +1746,8 @@ void menu_draw(int w, int h, float fps, const char *perf) {
         } else if (s_page == PAGE_GFX) {
             static const char *labels[G_COUNT] = {"WIDESCREEN", "FULL SCREEN", "4:3 EDGE BORDER", SW_PC("DOCKED RESOLUTION", "RENDER RESOLUTION"),
                                                   "HANDHELD RESOLUTION", "TEXTURE FILTERING", "COLOR", "BACK"};
-            const char *values[G_COUNT] = {g_set.wide ? "16:9" : "4:3", FULLSCREEN_ON ? "ON" : "OFF", g_set.border ? "ON" : "OFF",
+            static const char *const SHAPES[3] = {"16:9", SW_PC("16:9", "21:9"), SW_PC("16:9", "32:9")};
+            const char *values[G_COUNT] = {g_set.wide ? SHAPES[SW_PC(0, g_set.ultra % 3)] : "4:3", FULLSCREEN_ON ? "ON" : "OFF", g_set.border ? "ON" : "OFF",
                                            DOCKED_NAMES[g_set.docked_res], HANDHELD_NAMES[g_set.handheld_res], ANISO_NAMES[g_set.aniso % 5],
                                            COLOR_NAMES[g_color.mode], NULL};
             static const bool more[G_COUNT] = {false, false, false, false, false, false, true, false};
@@ -1727,7 +1756,8 @@ void menu_draw(int w, int h, float fps, const char *perf) {
                 int i = row_item(PAGE_GFX, r);
                 mrow(x, ROW_Y(r, n), pw, rh, k, s_sel[PAGE_GFX] == r, labels[i], values[i], more[i]);
             }
-            hint = cur == G_WIDE     ? "16:9: WIDER VIEW, RACE HUD AT THE SCREEN EDGES"
+            hint = cur == G_WIDE     ? (SW_PC(0, g_set.wide && g_set.ultra) ? "ULTRAWIDE: WIDER VIEW, RACE HUD AT THE SCREEN EDGES"
+                                                                    : "16:9: WIDER VIEW, RACE HUD AT THE SCREEN EDGES")
                    : cur == G_FULL   ? "THE WHOLE SCREEN, NO WINDOW BORDER. ALSO F11 OR ALT+ENTER"
                    : cur == G_BORDER ? "4:3: CHECKERED BORDER BESIDE THE RACE"
                    : cur == G_DOCKED && SW_PC(0, 1) ? (g_set.docked_res >= DOCKED_3X ? "VERY SHARP: NEEDS A FAST GRAPHICS CARD"
