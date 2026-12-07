@@ -1067,16 +1067,22 @@ static void game_thread(void *arg) {
 static float render_scale(int w, int h) {
     if (g_set.docked_res == DOCKED_AUTO) {
         float s = floorf((float)h / 480.0f * 4.0f) / 4.0f;
-        /* ultrawide: the 4:3 picture is stretched across the whole width, so it is rendered for the
-         * width as well (3440 x 1440: 4x, not 3x) */
-        if (g_set.wide && g_set.ultra) {
+        /* ultrawide, or anti-aliasing: the 4:3 picture is stretched across the whole width, so it is
+         * rendered for the width as well (3440 x 1440: 5.25x, not 3x) */
+        if (g_set.wide && (g_set.ultra || g_set.ssaa)) {
             float sw = floorf((float)w / 640.0f * 4.0f) / 4.0f;
             if (sw > s) s = sw;
         }
+        /* ANTI-ALIASING: supersampling, 1.5x or 2x a side more, shrunk to the window (render_gl.c), up to 8x */
+        if (g_set.ssaa) {
+            s = floorf(s * (g_set.ssaa == 1 ? 1.5f : 2.0f) * 4.0f) / 4.0f;
+            return s > 8.0f ? 8.0f : s;
+        }
         return s < 1.0f ? 1.0f : s > 4.0f ? 4.0f : s;
     }
-    static const float SCALE[] = {[DOCKED_NATIVE] = 1.0f, [DOCKED_2X] = 2.0f, [DOCKED_1_5X] = 1.5f, [DOCKED_3X] = 3.0f, [DOCKED_4X] = 4.0f};
-    return SCALE[g_set.docked_res];
+    static const float SCALE[] = {[DOCKED_NATIVE] = 1.0f, [DOCKED_2X] = 2.0f, [DOCKED_1_5X] = 1.5f, [DOCKED_3X] = 3.0f, [DOCKED_4X] = 4.0f,
+                                  [DOCKED_5X] = 5.0f, [DOCKED_6X] = 6.0f, [DOCKED_8X] = 8.0f};
+    return SCALE[g_set.docked_res <= DOCKED_8X ? g_set.docked_res : DOCKED_AUTO];
 }
 
 static unsigned subst_texture(unsigned id) { return id >= GX_SUBST_CHARPACK ? charpack_art_texture(id) : pause_art_texture(id); }
@@ -1325,6 +1331,7 @@ int main(int argc, char **argv) {
             g_kart_add[i][2] = (float)g_set.kart_add[i][2] * 0.017453293f;
         }
         render_set_hud43(wide);
+        render_set_sharpen((float)(g_set.sharpen % 4) / 3.0f);
         g_hud_wide = wide;
         render_set_hd(g_set.hd_textures);
         static const float ANISO[5] = {1, 2, 4, 8, 16};

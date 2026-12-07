@@ -173,6 +173,8 @@ float menu_wide_aspect(int w, int h) {
 static void defaults(void) {
     g_set.wide = true;
     g_set.ultra = 0;
+    g_set.ssaa = 0;
+    g_set.sharpen = 0;
     g_set.show_fps = 0;
     g_set.rumble = 1; /* low: the game's own Rumble option then works as players expect */
     g_set.unlock_all = false;
@@ -231,7 +233,8 @@ static void defaults(void) {
 #define LOG_MODES 5
 static const uint32_t LOG_MASKS[LOG_MODES] = {0, LOG_GAME, LOG_GAME | LOG_AUDIO, LOG_AUDIO, LOG_GAME | LOG_BATTLE};
 static const char *LOG_NAMES[LOG_MODES] = {"DISABLED", "GAME", "GAME + AUDIO", "AUDIO", "GAME + BATTLE AI"};
-static const char *DOCKED_NAMES[6] = {"NATIVE", "2X", "1.5X", "AUTO", "3X", "4X"};
+static const char *DOCKED_NAMES[9] = {"NATIVE", "2X", "1.5X", "AUTO", "3X", "4X", "5X", "6X", "8X"};
+static const char *SHARPEN_NAMES[4] = {"OFF", "LOW", "MEDIUM", "HIGH"};
 static const char *HANDHELD_NAMES[6] = {"NATIVE", "1.25X", "1.5X", "AUTO", "2X", "3X (OC)"};
 static void apply_logging(void) {
     g_log_mask = LOG_MASKS[(unsigned)g_set.logging % LOG_MODES];
@@ -285,6 +288,8 @@ void settings_load(const char *path) {
         }
         /* display: 0 = 4:3, otherwise 16:9 (older builds: 1 stretched, 2 wide view; "widescreen" before 0814) */
         if (!strcmp(k, "display") || !strcmp(k, "widescreen")) g_set.wide = atoi(v) != 0;
+        else if (!strcmp(k, "sharpen")) g_set.sharpen = atoi(v) < 0 || atoi(v) > 3 ? 0 : atoi(v);
+        else if (!strcmp(k, "supersampling")) g_set.ssaa = atoi(v) < 0 || atoi(v) > 2 ? 0 : atoi(v);
         else if (!strcmp(k, "ultrawide")) g_set.ultra = atoi(v) < 0 || atoi(v) > 2 ? 0 : atoi(v);
         else if (!strcmp(k, "show_fps")) g_set.show_fps = atoi(v) < 0 ? 0 : atoi(v) > 2 ? 2 : atoi(v);
         else if (!strcmp(k, "rumble")) g_set.rumble = atoi(v) < 0 ? 0 : atoi(v) > 2 ? 2 : atoi(v);
@@ -357,7 +362,7 @@ void settings_load(const char *path) {
         else if (!strcmp(k, "lan")) g_set.lan = atoi(v) != 0;
         else if (!strcmp(k, "lan_peer")) snprintf(g_set.lan_peer, sizeof g_set.lan_peer, "%s", v);
         else if (!strcmp(k, "handheld_res")) g_set.handheld_res = atoi(v) >= 0 && atoi(v) <= HANDHELD_3X ? atoi(v) : HANDHELD_AUTO;
-        else if (!strcmp(k, "docked_res")) g_set.docked_res = atoi(v) >= 0 && atoi(v) <= DOCKED_4X ? atoi(v) : DOCKED_AUTO;
+        else if (!strcmp(k, "docked_res")) g_set.docked_res = atoi(v) >= 0 && atoi(v) <= SW_PC(DOCKED_4X, DOCKED_8X) ? atoi(v) : DOCKED_AUTO;
         else
             for (int i = 0; i < MAP_COUNT; i++)
                 if (!strcmp(k, GC_KEYS[i])) g_set.map[i] = strtoull(v, NULL, 16), kfp_seen |= i == MAP_KFP;
@@ -427,7 +432,7 @@ void settings_save(void) {
             "docked_res=%d\nprofiler=%d\nmod=%s\nhandheld_res=%d\nhud_hide=%u\nhud_style=%d\nspeed_kmh=%d\ncamera_view=%d\ndriver_eye_up=%d\ndriver_eye_forward=%d\ndriver_tilt=%d\nkart_add_up=%d\nkart_add_forward=%d\nkart_add_tilt=%d\nany_kart=%d\n", g_set.wide, g_set.show_fps,
             g_set.logging, g_set.rumble, g_set.unlock_all, g_set.hd_textures, g_set.fov[0], g_set.fov[1], g_set.aniso, g_set.border, g_set.docked_res,
             g_set.profiler, g_set.mod, g_set.handheld_res, g_set.hud_hide, g_set.hud_style, g_set.speed_kmh, g_set.camera, g_set.drv_up, g_set.drv_forward, g_set.drv_tilt, g_set.kart_up, g_set.kart_forward, g_set.kart_tilt, g_set.any_kart);
-    fprintf(f, "ultrawide=%d\n", g_set.ultra); /* PC only: the Switch keeps it as it is */
+    fprintf(f, "ultrawide=%d\nsupersampling=%d\nsharpen=%d\n", g_set.ultra, g_set.ssaa, g_set.sharpen); /* PC only: the Switch keeps it as it is */
     fprintf(f, "gpu_test=%d\n", g_set.gpu_test);
     fprintf(f, "language=%s\n", LANG_NAMES[g_set.language > 0 && g_set.language < LANG_COUNT ? g_set.language : 0]);
     fprintf(f, "menu_hold=%d\n", g_set.menu_hold);
@@ -777,7 +782,7 @@ void special_apply(void) {
 }
 static const char *CAMERA_NAMES[3] = {"NORMAL", "DRIVER FPV", "KART FPV"};
 enum { U_THIS, U_LATEST, U_ACTION, U_BACK, U_COUNT };
-enum { G_WIDE, G_FULL, G_BORDER, G_DOCKED, G_HANDHELD, G_ANISO, G_COLOR, G_BACK, G_COUNT }; /* G_FULL: PC only */
+enum { G_WIDE, G_FULL, G_BORDER, G_DOCKED, G_AA, G_SHARP, G_HANDHELD, G_ANISO, G_COLOR, G_BACK, G_COUNT }; /* G_FULL, G_AA, G_SHARP: PC only */
 /* HUD ASSETS page: one row per element (HUD_* bit 1 << row); the mirror single player only, the coins 1 to 4 players */
 enum { HU_PLACE, HU_ITEMS, HU_LAPS, HU_MAP, HU_SPEED, HU_ORDER, HU_TIME, HU_MIRROR, HU_COINS, HU_BACK, HU_COUNT };
 static const char *HUD_LABELS[HU_COUNT] = {"POSITION", "ITEMS", "LAPS", "MAP", "SPEEDOMETER", "RACE ORDER", "RACE TIMER", "REAR-VIEW MIRROR", "COINS", "BACK"};
@@ -793,6 +798,7 @@ static const char *hud_value(void) {
 static const char *FOV_NAMES[5] = {"NORMAL", "WIDE", "WIDER", "WIDEST", "WIDEEE"};
 static const char *ANISO_NAMES[5] = {"NORMAL", "2X", "4X", "8X", "16X"};
 enum { D_FPS, D_LOG, D_PROF, D_GPUTEST, D_CLOCKS, D_BACK, D_COUNT };
+static const char *AA_NAMES[3] = {"OFF", "2X", "4X"};
 static const char *FPS_NAMES[3] = {"OFF", "FPS", "FPS + TIMES"};
 static const char *RUMBLE_NAMES[3] = {"OFF", "LOW", "HIGH"};
 static bool s_want_controllers;
@@ -869,11 +875,11 @@ static bool map_leave(bool force) {
 static bool item_hidden(int page, int item) {
     if (page == PAGE_CAM) return (item == CA_FOV || item == CA_STYLE || item == CA_HUD) && s_mpl; /* the field of view and the HUD are the whole picture's: player 1's */
 #ifndef __SWITCH__
-    return (page == PAGE_GFX && item == G_HANDHELD) || (page == PAGE_CTRL && (item == C_JOYMAP || item == C_SYNC)) ||
+    return (page == PAGE_GFX && (item == G_HANDHELD || (item == G_AA && g_set.docked_res != DOCKED_AUTO))) || (page == PAGE_CTRL && (item == C_JOYMAP || item == C_SYNC)) ||
            (page == PAGE_DEBUG && (item == D_GPUTEST || item == D_CLOCKS)) ||
            (page == PAGE_PLAYER && item == PL_JOYMAP);
 #else
-    return page == PAGE_GFX && item == G_FULL;
+    return page == PAGE_GFX && (item == G_FULL || item == G_AA || item == G_SHARP);
 #endif
 }
 static int item_count(int page) {
@@ -1056,10 +1062,15 @@ bool menu_input(const uint64_t down_[4], const uint64_t held_[4], bool *quit) {
         case G_ANISO: g_set.aniso = (g_set.aniso + (left ? 4 : 1)) % 5; settings_save(); break;
         case G_DOCKED: {
             /* in the menu's order */
-            static const int ORDER[6] = {DOCKED_NATIVE, DOCKED_1_5X, DOCKED_2X, DOCKED_3X, DOCKED_4X, DOCKED_AUTO};
+            static const int ORDER[] = {DOCKED_NATIVE, DOCKED_1_5X, DOCKED_2X, DOCKED_3X, DOCKED_4X,
+#ifndef __SWITCH__
+                                        DOCKED_5X, DOCKED_6X, DOCKED_8X, /* PC */
+#endif
+                                        DOCKED_AUTO};
+            const int n = (int)(sizeof ORDER / sizeof *ORDER);
             int i = 0;
-            while (i < 5 && ORDER[i] != g_set.docked_res) i++;
-            g_set.docked_res = ORDER[(i + (left ? 5 : 1)) % 6];
+            while (i < n - 1 && ORDER[i] != g_set.docked_res) i++;
+            g_set.docked_res = ORDER[(i + (left ? n - 1 : 1)) % n];
             settings_save();
             break;
         }
@@ -1072,6 +1083,8 @@ bool menu_input(const uint64_t down_[4], const uint64_t held_[4], bool *quit) {
             break;
         }
         case G_BORDER: g_set.border = !g_set.border; settings_save(); break;
+        case G_AA: g_set.ssaa = (g_set.ssaa + (left ? 2 : 1)) % 3; settings_save(); break;
+        case G_SHARP: g_set.sharpen = (g_set.sharpen + (left ? 3 : 1)) % 4; settings_save(); break;
         case G_BACK: if (ok) s_page = PAGE_MAIN; break;
         }
         return true;
@@ -1745,12 +1758,12 @@ void menu_draw(int w, int h, float fps, const char *perf) {
                                                   : "B: BACK";
         } else if (s_page == PAGE_GFX) {
             static const char *labels[G_COUNT] = {"WIDESCREEN", "FULL SCREEN", "4:3 EDGE BORDER", SW_PC("DOCKED RESOLUTION", "RENDER RESOLUTION"),
-                                                  "HANDHELD RESOLUTION", "TEXTURE FILTERING", "COLOR", "BACK"};
+                                                  "ANTI-ALIASING", "SHARPEN", "HANDHELD RESOLUTION", "TEXTURE FILTERING", "COLOR", "BACK"};
             static const char *const SHAPES[3] = {"16:9", SW_PC("16:9", "21:9"), SW_PC("16:9", "32:9")};
             const char *values[G_COUNT] = {g_set.wide ? SHAPES[SW_PC(0, g_set.ultra % 3)] : "4:3", FULLSCREEN_ON ? "ON" : "OFF", g_set.border ? "ON" : "OFF",
-                                           DOCKED_NAMES[g_set.docked_res], HANDHELD_NAMES[g_set.handheld_res], ANISO_NAMES[g_set.aniso % 5],
+                                           DOCKED_NAMES[g_set.docked_res], AA_NAMES[g_set.ssaa % 3], SHARPEN_NAMES[g_set.sharpen % 4], HANDHELD_NAMES[g_set.handheld_res], ANISO_NAMES[g_set.aniso % 5],
                                            COLOR_NAMES[g_color.mode], NULL};
-            static const bool more[G_COUNT] = {false, false, false, false, false, false, true, false};
+            static const bool more[G_COUNT] = {false, false, false, false, false, false, false, false, true, false};
             const int n = shown_rows(PAGE_GFX), cur = row_item(PAGE_GFX, s_sel[PAGE_GFX]);
             for (int r = 0; r < n; r++, ry += rh) {
                 int i = row_item(PAGE_GFX, r);
@@ -1760,10 +1773,13 @@ void menu_draw(int w, int h, float fps, const char *perf) {
                                                                     : "16:9: WIDER VIEW, RACE HUD AT THE SCREEN EDGES")
                    : cur == G_FULL   ? "THE WHOLE SCREEN, NO WINDOW BORDER. ALSO F11 OR ALT+ENTER"
                    : cur == G_BORDER ? "4:3: CHECKERED BORDER BESIDE THE RACE"
-                   : cur == G_DOCKED && SW_PC(0, 1) ? (g_set.docked_res >= DOCKED_3X ? "VERY SHARP: NEEDS A FAST GRAPHICS CARD"
+                   : cur == G_DOCKED && SW_PC(0, 1) ? (g_set.docked_res >= DOCKED_5X ? "SUPERSAMPLED: SMOOTH EDGES, NEEDS A VERY FAST GRAPHICS CARD"
+                                                       : g_set.docked_res >= DOCKED_3X ? "VERY SHARP: NEEDS A FAST GRAPHICS CARD"
                                                        : "AUTO: FITS THE WINDOW. HIGHER IS SHARPER, BUT SLOWER")
                    : cur == G_DOCKED ? g_set.docked_res == DOCKED_4X ? "ABOUT 60 FPS WITH 1 PLAYER; 2 TO 4 PLAYERS RUN SLOWER" : g_set.docked_res == DOCKED_3X ? "VERY SHARP, BUT THE FRAME RATE CAN DROP" : "ON THE TV, 1080P OUTPUT. AUTO: 2X, LOWER WHEN THE FRAME RATE DROPS"
                    : cur == G_HANDHELD ? g_set.handheld_res == HANDHELD_3X ? "OVERCLOCK RECOMMENDED: ABOUT 30 FPS AT STOCK CLOCKS" : g_set.handheld_res == HANDHELD_2X ? "VERY SHARP, BUT THE FRAME RATE CAN DROP" : "SHARPER IN HANDHELD. AUTO: 1.5X, LOWER WHEN THE FRAME RATE DROPS"
+                   : cur == G_SHARP  ? "CRISPER EDGES AND TEXTURES ON THE SCREEN (GOOD WITH ANTI-ALIASING)"
+                   : cur == G_AA     ? "SMOOTHER EDGES: DRAWN LARGER, THEN SHRUNK TO THE SCREEN. NEEDS A FAST GRAPHICS CARD"
                    : cur == G_ANISO  ? "SHARPER TEXTURES AT ANGLES: ROADS AND WALLS IN THE DISTANCE"
                    : cur == G_COLOR  ? "A: ADJUST   LEFT/RIGHT: ACCURATE, VIVID, CUSTOM"
                                                  : "B: BACK";

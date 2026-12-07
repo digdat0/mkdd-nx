@@ -11,6 +11,8 @@ typedef struct {
     bool wide;         /* 16:9: wider game camera, race HUD at the screen edges, menus 4:3 in the middle
                           (else 4:3 pillarboxed) */
     int ultra;         /* PC: the widescreen's shape, 0 16:9, 1 21:9, 2 32:9 (the Switch is always 16:9) */
+    int sharpen;       /* PC: SHARPEN on the picture as it goes to the screen: 0 off, 1 low, 2 medium, 3 high */
+    int ssaa;          /* PC: ANTI-ALIASING with AUTO resolution, supersampling: 0 off, 1 2x (1.5x a side), 2 4x (2x a side) */
     int show_fps;      /* 0 off, 1 FPS, 2 FPS + frame times (GAME / GX / RENDER ms) */
     int rumble;        /* 0 off, 1 low, 2 high */
     bool unlock_all;   /* every character, kart, cup and mode, this session only (never saved) */
@@ -81,7 +83,7 @@ typedef struct {
     } pl[3];
 } Settings;
 typedef struct PlayerSet PlayerSet;
-enum { DOCKED_NATIVE, DOCKED_2X, DOCKED_1_5X, DOCKED_AUTO, DOCKED_3X, DOCKED_4X };
+enum { DOCKED_NATIVE, DOCKED_2X, DOCKED_1_5X, DOCKED_AUTO, DOCKED_3X, DOCKED_4X, DOCKED_5X, DOCKED_6X, DOCKED_8X }; /* 5X-8X: PC only */
 enum { HANDHELD_NATIVE, HANDHELD_1_25X, HANDHELD_1_5X, HANDHELD_AUTO, HANDHELD_2X, HANDHELD_3X };
 
 extern Settings g_set;

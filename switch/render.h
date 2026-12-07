@@ -13,6 +13,8 @@ void render_set_hud43(bool on);
 /* PC: the widescreen's shape (width / height: 16:9, or 21:9 / 32:9 ultrawide). The 2D layer is
  * narrowed to 4:3 by 1 - (4/3) / shape, the picture stretched to the shape (render_gl.c only). */
 void render_set_wide_aspect(float aspect);
+/* PC: SHARPEN, 0 off to 1 strong, on the picture as it goes to the screen (render_gl.c only) */
+void render_set_sharpen(float amount);
 /* A second picture drawn right below a substituted one (same draw, one 32-unit line of the 2D
  * layout lower), by substitution id; 0 = none. */
 void render_set_below(unsigned (*texture)(unsigned id));

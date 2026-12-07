@@ -76,6 +76,7 @@ static int s_nctl;
 
 /* the controls whose values are read back on PLAY */
 static HWND c_disc, c_wide, c_fps, c_log, c_lan, c_peer, c_show;
+static HWND c_aa, c_sharp;
 static HWND c_winsize, c_full, c_res, c_aniso, c_hd, c_border, c_fov43, c_fov169;
 static HWND c_dev, c_vol, c_vol_txt, c_lat, c_music;
 static HWND c_pads, c_rumble, c_map[MAP_COUNT][2], c_pad_sel, c_pad_player;
@@ -720,7 +721,7 @@ static void browse_disc(void) {
 /* ---- the window ---- */
 static const int WIN_SIZES[][2] = {{1280, 720}, {1600, 900}, {1920, 1080}, {2560, 1080}, {2560, 1440}, {3440, 1440}, {3840, 1600}, {3840, 2160}, {5120, 1440}};
 #define NSIZES (int)(sizeof WIN_SIZES / sizeof *WIN_SIZES)
-static const int RES_VALUES[] = {DOCKED_AUTO, DOCKED_NATIVE, DOCKED_1_5X, DOCKED_2X, DOCKED_3X, DOCKED_4X};
+static const int RES_VALUES[] = {DOCKED_AUTO, DOCKED_NATIVE, DOCKED_1_5X, DOCKED_2X, DOCKED_3X, DOCKED_4X, DOCKED_5X, DOCKED_6X, DOCKED_8X};
 static char s_devs[32][MAXPNAMELEN];
 static int s_ndevs;
 
@@ -777,11 +778,19 @@ static void build(void) {
     c_full = toggle(P_GFX, "Full screen (F11 / Alt+Enter)", g_win.fullscreen, L + 360, y, 260), y += 42;
     heading(P_GFX, "Picture", L, y), y += 26;
     label(P_GFX, "Render resolution", L, y, 170);
-    static const char *const RES[] = {"Automatic (fits the window)", "Native (640 x 480)", "1.5x (960 x 720)", "2x (1280 x 960)", "3x (1920 x 1440)", "4x (2560 x 1920)"};
+    static const char *const RES[] = {"Automatic (fits the window)", "Native (640 x 480)", "1.5x (960 x 720)", "2x (1280 x 960)", "3x (1920 x 1440)",
+                                      "4x (2560 x 1920)", "5x (3200 x 2400)", "6x (3840 x 2880)", "8x (5120 x 3840)"};
     int rsel = 0;
-    for (int i = 0; i < 6; i++)
+    for (int i = 0; i < 9; i++)
         if (RES_VALUES[i] == g_set.docked_res) rsel = i;
-    c_res = combo_list(P_GFX, L + 180, y, 240, RES, 6, rsel), y += 34;
+    c_res = combo_list(P_GFX, L + 180, y, 240, RES, 9, rsel), y += 34;
+    label(P_GFX, "Anti-aliasing", L, y, 170);
+    static const char *const AA[] = {"Off", "2x supersampling", "4x supersampling"};
+    c_aa = combo_list(P_GFX, L + 180, y, 240, AA, 3, g_set.ssaa % 3);
+    note(P_GFX, "with Automatic", L + 430, y + 3, 180, 20), y += 34;
+    label(P_GFX, "Sharpen", L, y, 170);
+    static const char *const SHARP[] = {"Off", "Low", "Medium", "High"};
+    c_sharp = combo_list(P_GFX, L + 180, y, 240, SHARP, 4, g_set.sharpen % 4), y += 34;
     label(P_GFX, "Texture filtering", L, y, 170);
     static const char *const ANISO[] = {"Normal", "Anisotropic 2x", "Anisotropic 4x", "Anisotropic 8x", "Anisotropic 16x"};
     c_aniso = combo_list(P_GFX, L + 180, y, 240, ANISO, 5, g_set.aniso), y += 34;
@@ -968,6 +977,8 @@ static void apply(void) {
     g_win.fullscreen = checked(c_full);
     g_set.docked_res = RES_VALUES[combo_get(c_res)];
     g_set.aniso = combo_get(c_aniso);
+    g_set.ssaa = combo_get(c_aa);
+    g_set.sharpen = combo_get(c_sharp);
     g_set.fov[1] = combo_get(c_fov169), g_set.fov[0] = combo_get(c_fov43);
     g_set.border = checked(c_border);
     g_set.hd_textures = checked(c_hd);
