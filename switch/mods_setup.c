@@ -9,6 +9,7 @@
 #include "../runtime/plat.h"
 #include "../runtime/table.h"
 #include "menu.h"
+#include "../runtime/customtrack.h"
 #include "pause_art.h"
 #include "charpack_art.h"
 #include "mods_setup.h"
@@ -82,6 +83,9 @@ const char *mods_setup(const ModsHost *h) {
     /* A mod in mods/<key>: played when it loads and the menu's MODS page picks it (from here on the disc
      * is the mod's); otherwise, or if it can't be used, the standard game (the disc is left as it was) */
     unsigned found = find_mods(M), pick = mods_pick(found);
+    /* custom race tracks (mods/tracks, customtrack.c): the overlay gets switchable windows for their files */
+    ct_scan(M);
+    if (ct_count()) disc_overlay_set_dyn(true);
     const char *audio = find_audio(M);
     if (found && !pick) rt_log("mod: none picked in the menu (MODS: %s); playing the standard game", g_set.mod);
     if (pick) {
@@ -134,6 +138,7 @@ const char *mods_setup(const ModsHost *h) {
         }
     }
     if (xtra && !disc_overlay_trick() && !disc_overlay(NULL, err, sizeof err)) rt_log("trick: %s", err);
+    if (ct_count() && !disc_overlay_dyn() && !disc_overlay(NULL, err, sizeof err)) rt_log("tracks: %s", err);
     if (lang && !disc_overlay_language()) lang = 0;
     g_language = (uint32_t)lang;
     menu_set_langs(langs, lang);

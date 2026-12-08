@@ -35,7 +35,7 @@ REPO = Path(__file__).resolve().parent.parent
 RECOMP_URL = "https://github.com/LeftInWalmart/MKDD-Recomp.git"
 RECOMP_COMMIT = "c7fd65e905"
 GAME_ID = b"GM4E01"
-EXPECT_INSTRUCTIONS = 740738
+EXPECT_INSTRUCTIONS = 742010  # stock 740738 + 1272 in the LAN selection section
 RECOMP_SHEETS = ["functions.csv", "meta.csv", "hle.csv"]
 EXPORT_SHEETS = ["instructions.csv", "memory.csv", "registers.csv"]
 
@@ -117,6 +117,29 @@ def extract_dol(disc_path, out):
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_bytes(dol)
     return hashlib.sha1(dol).hexdigest()
+
+
+def apply_lansel(dol):
+    """The clean main.dol + runtime/lansel_patch.h (LAN MODE character / kart selection, tools/lansel.py),
+    as runtime/machine.c applies it at boot: the C is generated from this DOL."""
+    import re
+    h = (REPO / "runtime" / "lansel_patch.h").read_text()
+    want = re.search(r'LANSEL_PATCHED_SHA1 "([0-9a-f]+)"', h)[1]
+    sec_addr = int(re.search(r"LANSEL_SECTION_ADDR (0x[0-9a-f]+)u", h)[1], 16)
+    words = [(int(a, 16), int(w, 16)) for a, w in re.findall(r"\{(0x[0-9a-f]+)u, (0x[0-9a-f]+)u\}", h)]
+    section = bytes(int(x, 16) for x in re.findall(r"0x[0-9a-f]{2}\b", h.split("LANSEL_SECTION[] = {", 1)[1]))
+    dol = bytearray(dol)
+    offs, addrs, sizes = (struct.unpack_from(">18I", dol, t) for t in (0, 0x48, 0x90))
+    for a, w in words:
+        i = next(i for i in range(18) if sizes[i] and addrs[i] <= a < addrs[i] + sizes[i])
+        struct.pack_into(">I", dol, offs[i] + a - addrs[i], w)
+    fo = (len(dol) + 31) & ~31
+    dol += bytes(fo - len(dol)) + section
+    for t, v in ((0x08, fo), (0x50, sec_addr), (0x98, len(section))):
+        struct.pack_into(">I", dol, t, v)
+    if hashlib.sha1(dol).hexdigest() != want:
+        fail("runtime/lansel_patch.h does not apply to this main.dol (regenerate it with tools/lansel.py)")
+    return bytes(dol), want
 
 
 # ---- tools ----
@@ -205,6 +228,9 @@ def main():
         fail(f"main.dol SHA-1 {sha} does not match the supported build ({want_sha}). "
              "Only the USA release (GM4E01, revision 0) is supported; check your dump.")
     print(f"   {dol} ({dol.stat().st_size} bytes), SHA-1 OK")
+    patched, sha = apply_lansel(dol.read_bytes())
+    dol.write_bytes(patched)
+    print(f"   LAN character / kart selection applied (SHA-1 {sha})")
 
     # 3. Ghidra export
     step("Ghidra: analyse and export (about 10-20 minutes)")
@@ -240,11 +266,13 @@ def main():
     sheets.mkdir(exist_ok=True)
     for f in RECOMP_SHEETS:
         shutil.copy2(recomp / "sheets" / f, sheets / f)
+    m = (sheets / "meta.csv").read_text()  # the DOL the C is from: with the LAN selection
+    (sheets / "meta.csv").write_text(m.replace(want_sha, sha))
     for f in EXPORT_SHEETS:
         dst = sheets / f
         if force or not dst.exists() or dst.stat().st_mtime < (export / f).stat().st_mtime:
             shutil.copy2(export / f, dst)
-    py = [sys.executable, "--run-py"] if getattr(sys, "frozen", False) else [sys.executable]  # (the frozen MKDD-NX Tools)
+    py = [sys.executable, "--run-py"] if getattr(sys, "frozen", False) else [sys.executable]  # (MKDD-NX Tools' Build NRO)
     run([*py, REPO / "tools" / "gen_c.py", sheets, gen])
 
     if "--no-build" in opts:

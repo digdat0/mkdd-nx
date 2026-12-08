@@ -21,10 +21,12 @@
 #endif
 
 #include "menu.h"
+#include "../runtime/customtrack.h"
 #include "gfx.h"
 #include "render.h"
 #include "hdtex.h"
 #include "ui_font.h"
+#include "charpack_art.h"
 #include "route.h"
 #include "pause_art.h"
 #include "update.h"
@@ -1635,7 +1637,8 @@ void menu_draw(int w, int h, float fps, const char *perf) {
                             : s_page == PAGE_COLOR ? "COLOR" : s_page == PAGE_DEBUG ? "DEBUG"
                             : s_page == PAGE_GFX ? "GRAPHICS" : s_page == PAGE_UPDATE ? "UPDATE"
                             : s_page == PAGE_CTRL ? "CONTROLS" : s_page == PAGE_GAME ? "GAME" : s_page == PAGE_BATTLE ? "SINGLE PLAYER BATTLE" : s_page == PAGE_DRAFT ? "DRAFTING" : s_page == PAGE_CAM ? "CAMERA" : s_page == PAGE_KART ? (ED(camera) == 2 ? "KART FPV" : "DRIVER FPV")
-                            : s_page == PAGE_MODS ? "MODS" : s_page == PAGE_MULTI ? "MULTIPLAYER" : s_page == PAGE_LAN ? "LAN PLAY" : s_page == PAGE_HUD ? "HUD ASSETS" : s_page == PAGE_CHEATS ? "CHEATS" : s_page == PAGE_SPECIAL ? "SPECIAL ITEMS" : "OPTIONS";
+                            : s_page == PAGE_MODS ? "MODS" : s_page == PAGE_MULTI ? "MULTIPLAYER" : s_page == PAGE_LAN ? "LAN PLAY" : s_page == PAGE_HUD ? "HUD ASSETS" : s_page == PAGE_CHEATS ? "CHEATS" : s_page == PAGE_SPECIAL ? "SPECIAL ITEMS"
+                            : "OPTIONS";
         char ptitle[48];
         if (s_mpl) { /* players 2-4: their name on every page */
             snprintf(ptitle, sizeof ptitle, s_page == PAGE_PLAYER ? "PLAYER %d" : "PLAYER %d %s", s_mpl + 1, title);
@@ -2442,6 +2445,7 @@ static void tp_text_c(float cx, float y, float size, float maxw, uint32_t t, uin
     if (w > maxw) size *= maxw / w, w = mtext_w(s, size);
     mtext(cx - w / 2, y, size, t, b, s);
 }
+static uint32_t s_anim; /* the pages' clock: the trick picker's (g_tp_t) or CUSTOM's (g_cp.t) */
 /* the game's menu look: the dark blue star field, the checkered band with the title in yellow letters */
 #define TP_TITLE_T 0xFFFFC8FFu
 #define TP_TITLE_B 0xFFD820FFu
@@ -2450,7 +2454,7 @@ static void tp_text_c(float cx, float y, float size, float maxw, uint32_t t, uin
 static void tp_screen(int w, int h, float k, const char *title) {
     float W = (float)w, H = (float)h;
     grad(0, 0, W, H, 0x0C2470FFu, 0x061650FFu);
-    float sx = 132 * k, sy = 118 * k, off = fmodf((float)g_tp_t * 0.25f * k, sx);
+    float sx = 132 * k, sy = 118 * k, off = fmodf((float)s_anim * 0.25f * k, sx);
     for (int r = 0; (float)r * sy < H + sy; r++)
         for (int i = -1; (float)i * sx < W + sx; i++)
             star_sharp((float)i * sx + (r & 1 ? sx / 2 : 0) + off, 150 * k + (float)r * sy, 50 * k, 0x16348AFFu);
@@ -2466,7 +2470,7 @@ static void tp_screen(int w, int h, float k, const char *title) {
 /* a panel: dark glass with a light rim (picked: the rim yellow, pulsing) */
 static void tp_glass(float x, float y, float w, float h, float k, bool sel) {
     if (sel) {
-        float p = 0.5f + 0.5f * sinf((float)g_tp_t * 0.12f);
+        float p = 0.5f + 0.5f * sinf((float)s_anim * 0.12f);
         round_box(x - 7 * k, y - 7 * k, w + 14 * k, h + 14 * k, 20 * k, p > 0.5f ? 0xFFF080FFu : 0xFFC020FFu);
     }
     round_box(x - 3 * k, y - 3 * k, w + 6 * k, h + 6 * k, 16 * k, sel ? 0xFFFFFFFFu : 0x7C9CE8FFu);
@@ -2492,7 +2496,7 @@ static void tp_sparkle(float cx, float cy, float r, uint32_t c) {
     round_box(cx - r * 0.22f, cy - r * 0.22f, r * 0.44f, r * 0.44f, r * 0.22f, 0xFFFFFFFFu);
 }
 static void tp_cups(int w, float k, unsigned cup, int pick) {
-    float W = (float)w, mid = W / 2, t = (float)g_tp_t;
+    float W = (float)w, mid = W / 2, t = (float)s_anim;
     /* the cups */
     float sp = 228 * k, cy = 230 * k, iz = 96 * k, sz = 112 * k;
     for (int i = 0; i < TRICK_CUPS; i++) {
@@ -2527,7 +2531,7 @@ static void tp_cups(int w, float k, unsigned cup, int pick) {
     line(lx - 10 * k, py0 + 76 * k, lmid, py0 + 76 * k, 3 * k, 0xFFFFFF00u, 0xFFFFFFE0u);
     line(lmid, py0 + 76 * k, lx + lw + 10 * k, py0 + 76 * k, 3 * k, 0xFFFFFFE0u, 0xFFFFFF00u);
     /* the list */
-    unsigned shown = pick >= 0 ? (unsigned)pick : (g_tp_t / 180) % 4;
+    unsigned shown = pick >= 0 ? (unsigned)pick : (s_anim / 180) % 4;
     float ly = py0 + 96 * k, row = 60 * k;
     float fs = 42 * k; /* one size for the four (the longest fits) */
     for (int j = 0; j < 4; j++) { float nw = mtext_w(TRICK_TRACK_NAME[cup * 4 + j], 42 * k); if (nw > lw - 10 * k) fs = fminf(fs, 42 * k * (lw - 10 * k) / nw); }
@@ -2546,7 +2550,7 @@ static void tp_cups(int w, float k, unsigned cup, int pick) {
     round_box(px - 4 * k, py - 4 * k, pw + 8 * k, ph + 8 * k, 8 * k, 0xF4E4AEFFu);
     tp_pic(s_tp_tex[TRICK_CUPS + cup * 4 + shown], px, py, pw, ph, k, 0xFFFFFFFFu);
     if (pick < 0) {
-        unsigned ph_t = g_tp_t % 180;
+        unsigned ph_t = s_anim % 180;
         if (ph_t >= 160) { /* the next one fades in */
             uint32_t a = (uint32_t)((float)(ph_t - 160) / 20.0f * 255.0f);
             tp_pic(s_tp_tex[TRICK_CUPS + cup * 4 + (shown + 1) % 4], px, py, pw, ph, k, 0xFFFFFF00u | a);
@@ -2570,7 +2574,7 @@ static void tp_confirm(int w, int h) {
         bool sel = (unsigned)i == g_tp_csel;
         float ox = bx + bw / 2 + (i ? 40 : -200) * k, oy = by + 184 * k, ow = 160 * k, oh = 70 * k;
         if (sel) {
-            float p = 0.5f + 0.5f * sinf((float)g_tp_t * 0.15f);
+            float p = 0.5f + 0.5f * sinf((float)s_anim * 0.15f);
             round_box(ox - 5 * k, oy - 5 * k, ow + 10 * k, oh + 10 * k, 16 * k, p > 0.5f ? 0xFFF080FFu : 0xFFC020FFu);
         }
         round_box(ox, oy, ow, oh, 12 * k, sel ? 0x3C7CF0FFu : 0x0A1A58FFu);
@@ -2579,6 +2583,7 @@ static void tp_confirm(int w, int h) {
     end();
 }
 void menu_trick_pick(int w, int h) {
+    s_anim = g_tp_t;
     unsigned page = g_tp_page;
     if (g_tp_confirm && !menu_is_open()) { menu_font_load(); tp_confirm(w, h); return; }
     if (!page || menu_is_open()) return;
@@ -2624,15 +2629,15 @@ void menu_trick_pick(int w, int h) {
         for (int i = 0; i < 60; i++) {
             uint32_t sd = (uint32_t)i * 2654435761u;
             float sp = (1.2f + (float)(sd >> 8 & 255) / 255.0f) * k, fx = (float)(sd >> 16 & 1023) / 1023.0f * W;
-            float fy = fmodf((float)g_tp_t * sp + (float)(sd & 1023) / 1023.0f * H, H + 40 * k) - 20 * k;
-            fx += sinf((float)g_tp_t * 0.05f + (float)i) * 14 * k;
-            float cz = (6 + (float)(sd >> 4 & 7)) * k, sq = fabsf(sinf((float)g_tp_t * 0.08f + (float)i));
+            float fy = fmodf((float)s_anim * sp + (float)(sd & 1023) / 1023.0f * H, H + 40 * k) - 20 * k;
+            fx += sinf((float)s_anim * 0.05f + (float)i) * 14 * k;
+            float cz = (6 + (float)(sd >> 4 & 7)) * k, sq = fabsf(sinf((float)s_anim * 0.08f + (float)i));
             rect(fx, fy, cz, cz * (0.3f + 0.7f * sq), CONF[i % 5]);
         }
         /* the trophy, glowing, popping in */
-        float pop = g_tp_t < 30 ? (float)g_tp_t / 30.0f : 1;
+        float pop = s_anim < 30 ? (float)s_anim / 30.0f : 1;
         pop = 1 - (1 - pop) * (1 - pop) * (1 - pop);
-        float tz = 300 * k * (0.4f + 0.6f * pop) * (1 + 0.03f * sinf((float)g_tp_t * 0.08f)), tx = W * 0.3f, ty = 150 * k + 150 * k + 54 * k; /* the glow's top level with the place's line */
+        float tz = 300 * k * (0.4f + 0.6f * pop) * (1 + 0.03f * sinf((float)s_anim * 0.08f)), tx = W * 0.3f, ty = 150 * k + 150 * k + 54 * k; /* the glow's top level with the place's line */
         static const uint32_t GLOW[3] = {0xFFE06040u, 0xE0ECFF40u, 0xFFA06040u};
         for (int r = 3; r >= 1; r--) round_box(tx - tz / 2 - (float)r * 18 * k, ty - tz / 2 - (float)r * 18 * k, tz + (float)r * 36 * k, tz + (float)r * 36 * k, tz / 2 + (float)r * 18 * k, GLOW[pl]);
         tp_pic(s_tp_tex[TP_TROPHY + pl], tx - tz / 2, ty - tz / 2, tz, tz, k, 0xFFFFFFFFu);
@@ -2672,6 +2677,347 @@ void menu_trick_pick(int w, int h) {
         }
         snprintf(s, sizeof s, "YOUR POINTS %u", (unsigned)g_trick_total[0]);
         tp_text_c(W / 2, py + ph + 76 * k, 32 * k, W, C_TITLE_T, C_TITLE_B, s);
+    }
+    end();
+}
+
+/* ---- CUSTOM's pages (runtime/ctpick.c g_cp: the page and its cursors), drawn over the game's page in the trick
+ * picker's look: the course pictures are the game's (courseselect.arc cop_*.bti) and the custom tracks'
+ * (course_images/English/track_image.bti), loaded as first shown, a few a frame ---- */
+typedef struct { GfxTex t; int w, h; bool tried; } CpPic;
+static CpPic *s_cpp;      /* the course tiles' pictures, cp_tracks() of them */
+static int s_cpp_n, s_cp_budget;
+static uint8_t *s_cs;     /* courseselect.arc */
+static uint32_t s_cs_n;
+static bool s_cs_tried;
+static const char *const CP_COP[CT_SLOTS_N] = {"luigi_circuit", "peach_beach",     "baby_park",     "kara_kara_desert", "kinoko_bridge",   "mario_circuit",
+                                               "daisy_ship",    "waluigi_stadium", "sherbet_land",  "konoko_city",      "yoshi_circuit",   "dk_mountain",
+                                               "wario_colosseum", "dino_dino_jungle", "bowser_castle", "rainbow_road"};
+static CpPic cp_upload(const uint8_t *bti, size_t n) {
+    CpPic p = {0};
+    int w, h;
+    uint8_t *rgba = decode_bti(bti, n, &w, &h);
+    if (rgba) p.t = gfx_tex_upload(0, GFX_RGBA8, w, h, rgba), p.w = w, p.h = h;
+    free(rgba);
+    return p;
+}
+static uint8_t *cp_read(const char *path, size_t *n) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return NULL;
+    fseek(f, 0, SEEK_END);
+    long sz = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    uint8_t *b = sz > 0x20 && sz < (4L << 20) ? malloc((size_t)sz) : NULL;
+    if (b && fread(b, 1, (size_t)sz, f) != (size_t)sz) free(b), b = NULL;
+    fclose(f);
+    *n = (size_t)sz;
+    return b;
+}
+static void cp_load_base(void) {
+    if (s_cs_tried) return;
+    s_cs_tried = true;
+    s_cs = disc_file("SceneData/English/courseselect.arc", &s_cs_n);
+    s_cpp_n = cp_tracks();
+    s_cpp = calloc((size_t)s_cpp_n, sizeof *s_cpp);
+    printf("custom pages: course pictures %s, %d tracks\n", s_cs ? "read" : "missing", s_cpp_n);
+}
+/* tile i's picture; NULL: none (or not loaded yet) */
+static const CpPic *cp_pic(int i) {
+    if (!s_cpp || i < 0 || i >= s_cpp_n) return NULL;
+    CpPic *p = &s_cpp[i];
+    if (!p->tried && s_cp_budget > 0) {
+        s_cp_budget--;
+        int code = cp_code(i);
+        if (CT_IS_STOCK(code) && s_cs) {
+            char nm[48];
+            uint32_t n;
+            snprintf(nm, sizeof nm, "cop_%s.bti", CP_COP[CT_STOCK_SLOT(code)]);
+            const uint8_t *b = rarc_get(s_cs, s_cs_n, nm, &n);
+            if (b) *p = cp_upload(b, n);
+        } else if (ct_dir(code)) {
+            static const char *const SUB[2] = {"course_images/English/track_image.bti", "track_image.bti"};
+            for (int s = 0; s < 2 && !p->t; s++) {
+                char path[600];
+                size_t n;
+                snprintf(path, sizeof path, "%s/%s", ct_dir(code), SUB[s]);
+                uint8_t *b = cp_read(path, &n);
+                if (b) *p = cp_upload(b, n);
+                free(b);
+            }
+        }
+        p->tried = true;
+    }
+    return p->t ? p : NULL;
+}
+/* a picture filling the box, cropped to its shape */
+static void cp_pic_draw(const CpPic *p, float x, float y, float w, float h, uint32_t tint) {
+    float sa = (float)p->w / (float)p->h, da = w / h, u0 = 0, v0 = 0, u1 = 1, v1 = 1;
+    if (sa > da) u0 = (1 - da / sa) / 2, u1 = 1 - u0;
+    else v0 = (1 - sa / da) / 2, v1 = 1 - v0;
+    flush();
+    s_tex = p->t;
+    const float par[4] = {u0, v0, u1, v1};
+    quad(x, y, w, h, tint, tint, SH_IMAGE, 0, 0, par);
+    flush();
+    s_tex = s_font ? uifont_texture() : 0;
+}
+/* a course with no picture: its name on a checkered band */
+static void cp_nopic(float x, float y, float w, float h, float k, const char *name) {
+    grad(x, y, w, h, 0x2A50D8FFu, 0x10287CFFu);
+    float cs = 10 * k, by = y + h - 3 * cs;
+    for (int r = 0; r < 2; r++)
+        for (int i = 0; (float)(i + 1) * cs <= w; i++)
+            rect(x + (float)i * cs, by + (float)r * cs, cs, cs, (r + i) & 1 ? 0xFFFFFFFFu : 0x101010FFu);
+    tp_text_c(x + w / 2, y + (h - 3 * cs) / 2 - 16 * k, 30 * k, w - 16 * k, TP_NAME_T, TP_NAME_B, name);
+}
+static uint32_t cp_rim(float speed) {
+    return 0.5f + 0.5f * sinf((float)s_anim * speed) > 0.5f ? 0xFFF080FFu : 0xFFC020FFu;
+}
+/* a course tile: its picture, its name under it (picked: a pulsing yellow rim) */
+static void cp_tile(int i, float x, float y, float w, float ph, float nh, float k, bool sel) {
+    if (sel) round_box(x - 7 * k, y - 7 * k, w + 14 * k, ph + nh + 14 * k, 14 * k, cp_rim(0.12f));
+    round_box(x - 3 * k, y - 3 * k, w + 6 * k, ph + nh + 6 * k, 10 * k, sel ? 0xFFFFFFFFu : 0x7C9CE8FFu);
+    round_box(x, y, w, ph + nh, 8 * k, sel ? 0x1C3CA8FFu : 0x0A1A58FFu);
+    const CpPic *p = cp_pic(i);
+    int code = cp_code(i);
+    if (p) cp_pic_draw(p, x, y, w, ph, 0xFFFFFFFFu);
+    else cp_nopic(x, y, w, ph, k, ct_name(code));
+    tp_text_c(x + w / 2, y + ph + (nh - 24 * k) / 2, 24 * k, w - 12 * k, sel ? C_TITLE_T : TP_NAME_T, sel ? C_TITLE_B : TP_NAME_B, ct_name(code));
+}
+static void cp_chevron(float cx, float cy, float s, float k, int dir) { /* dir: 0 up, 1 down, 2 left, 3 right */
+    float a = s, b = s * 0.6f;
+    uint32_t c = 0xFFF070FFu;
+    if (dir == 0) line(cx - a, cy + b, cx, cy - b, 6 * k, c, c), line(cx, cy - b, cx + a, cy + b, 6 * k, c, c);
+    if (dir == 1) line(cx - a, cy - b, cx, cy + b, 6 * k, c, c), line(cx, cy + b, cx + a, cy - b, 6 * k, c, c);
+    if (dir == 2) line(cx + b, cy - a, cx - b, cy, 6 * k, c, c), line(cx - b, cy, cx + b, cy + a, 6 * k, c, c);
+    if (dir == 3) line(cx - b, cy - a, cx + b, cy, 6 * k, c, c), line(cx + b, cy, cx - b, cy + a, 6 * k, c, c);
+}
+
+/* the course tiles (a race's, or a cup's course n) */
+static void cp_grid(int w, int h, float k) {
+    float W = (float)w;
+    char title[48];
+    if (g_cp.slot < 0) snprintf(title, sizeof title, "SELECT COURSE");
+    else snprintf(title, sizeof title, "COURSE %d OF 4", g_cp.slot + 1);
+    tp_screen(w, h, k, title);
+    int n = cp_tracks(), cols = CP_GRID_COLS, rows = (n + cols - 1) / cols;
+    float cw = 228 * k, gap = 16 * k, ph = 124 * k, nh = 36 * k, pitch = 174 * k;
+    float x0 = (W - (float)cols * cw - (float)(cols - 1) * gap) / 2, y0 = 136 * k;
+    for (int r = 0; r < 3; r++)
+        for (int c = 0; c < cols; c++) {
+            int i = (g_cp.top + r) * cols + c;
+            if (i < n) cp_tile(i, x0 + (float)c * (cw + gap), y0 + (float)r * pitch, cw, ph, nh, k, i == g_cp.sel);
+        }
+    for (int sd = 0; sd < 2; sd++) { /* more above / below: marks in the side margins */
+        float mx = sd ? W - x0 / 2 : x0 / 2;
+        if (g_cp.top > 0) cp_chevron(mx, y0 + 20 * k, 14 * k, k, 0);
+        if (g_cp.top + 3 < rows) cp_chevron(mx, y0 + 3 * pitch - 50 * k, 14 * k, k, 1);
+    }
+    int code = cp_code(g_cp.sel);
+    char hint[160];
+    snprintf(hint, sizeof hint, "%d/%d  %.40s%s%.30s   A: PICK   B: BACK", g_cp.sel + 1, n, ct_name(code), ct_author(code)[0] ? "  BY " : "", ct_author(code));
+    tp_hint(w, h, k, hint);
+}
+
+/* a cup's picture: its first course's (NEW CUP: a plus) */
+static void cp_cup_icon(int ci, float cx, float cy, float sz, float k) {
+    if (!ci) {
+        float R = sz / 2;
+        quad(cx - R, cy - R, sz, sz, 0x5C84F4FFu, 0x2A48D0FFu, SH_ROUND, 0, 0, (const float[4]){R, 0, 0, 0});
+        rect(cx - sz * 0.28f, cy - sz * 0.07f, sz * 0.56f, sz * 0.14f, 0xFFFFFFFFu);
+        rect(cx - sz * 0.07f, cy - sz * 0.28f, sz * 0.14f, sz * 0.56f, 0xFFFFFFFFu);
+        return;
+    }
+    const CtCup *c = &g_ct_cups[ci - 1];
+    const CpPic *p = c->e[0] != CT_NONE ? cp_pic(cp_index(c->e[0])) : NULL;
+    round_box(cx - sz / 2 - 5 * k, cy - sz / 2 - 5 * k, sz + 10 * k, sz + 10 * k, 12 * k, 0xF4E4AEFFu);
+    if (p) cp_pic_draw(p, cx - sz / 2, cy - sz / 2, sz, sz, 0xFFFFFFFFu);
+    else cp_nopic(cx - sz / 2, cy - sz / 2, sz, sz, k, "");
+}
+/* the cups: NEW CUP, then the cups made, in a row (the picked one in a gold ring); under them the picked cup's
+ * panel as the game's cup page: its name, its four courses, a picture of each in turn */
+static void cp_cups(int w, int h, float k) {
+    float W = (float)w, mid = W / 2, t = (float)s_anim;
+    tp_screen(w, h, k, "SELECT CUP");
+    int n = g_ct_ncups + 1, cup = g_cp.cup < n ? g_cp.cup : 0, vis = n < 5 ? n : 5;
+    int first = cup - 2 < 0 ? 0 : cup - 2;
+    if (first > n - vis) first = n - vis;
+    float sp = 220 * k, cy = 222 * k, iz = 96 * k, sz = 112 * k;
+    for (int j = 0; j < vis; j++) {
+        int i = first + j;
+        float cx = mid + ((float)j - (float)(vis - 1) / 2.0f) * sp;
+        if (i == cup) {
+            float R = 76 * k;
+            round_box(cx - R - 3 * k, cy - R - 3 * k, 2 * R + 6 * k, 2 * R + 6 * k, R + 3 * k, 0x5A3A08FFu);
+            quad(cx - R, cy - R, 2 * R, 2 * R, 0xFFE68CFFu, 0xC88A1CFFu, SH_ROUND, 0, 0, (const float[4]){R, 0, 0, 0});
+            float r2 = R - 9 * k;
+            quad(cx - r2, cy - r2, 2 * r2, 2 * r2, 0xB07A18FFu, 0xFFE68CFFu, SH_ROUND, 0, 0, (const float[4]){r2, 0, 0, 0});
+            cp_cup_icon(i, cx, cy, i ? sz - 16 * k : sz, k);
+            for (int s = 0; s < 4; s++) {
+                float a = 2.4f + (float)s * 1.57f + t * 0.004f, tw = 0.35f + 0.65f * fabsf(sinf(t * 0.06f + (float)s * 1.7f));
+                tp_sparkle(cx + cosf(a) * (R + 4 * k), cy + sinf(a) * (R + 4 * k), (s & 1 ? 40 : 28) * k * tw, 0xFFF4C8FFu);
+            }
+        } else cp_cup_icon(i, cx, cy, i ? iz - 12 * k : iz, k);
+    }
+    if (first > 0) cp_chevron(mid - ((float)(vis - 1) / 2.0f) * sp - 130 * k, cy, 22 * k, k, 2);
+    if (first + vis < n) cp_chevron(mid + ((float)(vis - 1) / 2.0f) * sp + 130 * k, cy, 22 * k, k, 3);
+    /* the panel */
+    const uint32_t *col = TP_PANEL[cup % TRICK_CUPS];
+    float px0 = 185 * k, py0 = 332 * k, pw0 = 912 * k, ph0 = 280 * k;
+    round_box(px0 - 5 * k, py0 - 5 * k, pw0 + 10 * k, ph0 + 10 * k, 12 * k, 0x2A1C08FFu);
+    round_box(px0 - 3 * k, py0 - 3 * k, pw0 + 6 * k, ph0 + 6 * k, 10 * k, 0xE0BC64FFu);
+    round_box(px0 - 1 * k, py0 - 1 * k, pw0 + 2 * k, ph0 + 2 * k, 9 * k, 0x3A2A10FFu);
+    quad(px0, py0, pw0, ph0, col[0], col[1], SH_ROUND, 0, 0, (const float[4]){8 * k, 0, 0, 0});
+    if (!cup) {
+        tp_text_c(mid, py0 + 50 * k, 56 * k, pw0 - 60 * k, TP_CUPN_T, TP_CUPN_B, "CREATE A NEW CUP");
+        if (!g_ct_ncups) tp_text_c(mid, py0 + 140 * k, 36 * k, pw0 - 60 * k, C_TITLE_T, C_TITLE_B, "NO CUPS YET");
+        tp_text_c(mid, py0 + (g_ct_ncups ? 150 : 200) * k, 30 * k, pw0 - 60 * k, TP_LIST_T, TP_LIST_B, "PICK 4 COURSES AND GIVE IT A NAME");
+        tp_hint(w, h, k, "A: CREATE A NEW CUP   LEFT/RIGHT: CUPS   B: BACK");
+        return;
+    }
+    const CtCup *c = &g_ct_cups[cup - 1];
+    float lx = px0 + 30 * k, lw = 410 * k, lmid = lx + lw / 2;
+    tp_text_c(lmid, py0 + 14 * k, 50 * k, lw - 20 * k, TP_CUPN_T, TP_CUPN_B, c->name);
+    line(lx - 10 * k, py0 + 70 * k, lmid, py0 + 70 * k, 3 * k, 0xFFFFFF00u, 0xFFFFFFE0u);
+    line(lmid, py0 + 70 * k, lx + lw + 10 * k, py0 + 70 * k, 3 * k, 0xFFFFFFE0u, 0xFFFFFF00u);
+    unsigned shown = (s_anim / 180) % 4;
+    float ly = py0 + 84 * k, row = 47 * k, fs = 34 * k;
+    for (int j = 0; j < 4; j++) {
+        const char *nm = c->e[j] != CT_NONE ? ct_name(c->e[j]) : "-";
+        float nw = mtext_w(nm, 34 * k);
+        if (nw > lw - 10 * k) fs = fminf(fs, 34 * k * (lw - 10 * k) / nw);
+    }
+    for (int j = 0; j < 4; j++) {
+        float y = ly + (float)j * row;
+        if ((unsigned)j == shown) round_box(lx - 6 * k, y + 2 * k, lw + 12 * k, row - 4 * k, 12 * k, 0xFFFFFF40u);
+        tp_text_c(lmid, y + 7 * k + (34 * k - fs) / 2, fs, lw - 10 * k, TP_LIST_T, TP_LIST_B, c->e[j] != CT_NONE ? ct_name(c->e[j]) : "-");
+    }
+    float pw = 380 * k, ph = pw * 184 / 256, px = px0 + pw0 - pw - 30 * k, py = py0 + (ph0 - ph) / 2;
+    round_box(px - 6 * k, py - 6 * k, pw + 12 * k, ph + 12 * k, 10 * k, 0x3A2A10FFu);
+    round_box(px - 4 * k, py - 4 * k, pw + 8 * k, ph + 8 * k, 8 * k, 0xF4E4AEFFu);
+    int e = c->e[shown];
+    const CpPic *p = e != CT_NONE ? cp_pic(cp_index(e)) : NULL;
+    if (p) cp_pic_draw(p, px, py, pw, ph, 0xFFFFFFFFu);
+    else cp_nopic(px, py, pw, ph, k, e != CT_NONE ? ct_name(e) : "");
+    tp_hint(w, h, k, cp_cup_full(c) ? "A: PLAY, EDIT OR DELETE   LEFT/RIGHT: CUPS   B: BACK" : "A: EDIT OR DELETE (PICK ALL 4 COURSES TO PLAY)   B: BACK");
+}
+/* a box over the cups (PLAY / EDIT / DELETE, DELETE?) */
+static void cp_popup(int w, int h, float k, const char *title, const char *sub, int nopt, const char *const *opt, bool row, int sel, unsigned dim) {
+    rect(0, 0, (float)w, (float)h, 0x00000090u);
+    float bw = 600 * k, bh = (row ? 300 : 150 + 84 * nopt) * k, bx = ((float)w - bw) / 2, by = ((float)h - bh) / 2;
+    round_box(bx - 8 * k, by - 8 * k, bw + 16 * k, bh + 16 * k, 24 * k, 0xFFFFFFFFu);
+    round_box(bx - 3 * k, by - 3 * k, bw + 6 * k, bh + 6 * k, 20 * k, 0x0A1440FFu);
+    grad(bx, by, bw, bh, 0x2A50D8F8u, 0x10287CF8u);
+    tp_text_c(bx + bw / 2, by + 26 * k, 52 * k, bw - 40 * k, TP_TITLE_T, TP_TITLE_B, title);
+    if (sub) tp_text_c(bx + bw / 2, by + 92 * k, 32 * k, bw - 40 * k, TP_NAME_T, TP_NAME_B, sub);
+    for (int i = 0; i < nopt; i++) {
+        bool s = i == sel, d = dim >> i & 1;
+        float ow = row ? 180 * k : 360 * k, oh = 66 * k;
+        float ox = row ? bx + bw / 2 + (i ? 30 * k : -30 * k - ow) : bx + (bw - ow) / 2, oy = row ? by + 180 * k : by + (sub ? 140 : 100) * k + (float)i * 84 * k;
+        if (s) round_box(ox - 5 * k, oy - 5 * k, ow + 10 * k, oh + 10 * k, 16 * k, cp_rim(0.15f));
+        round_box(ox, oy, ow, oh, 12 * k, s ? 0x3C7CF0FFu : 0x0A1A58FFu);
+        tp_text_c(ox + ow / 2, oy + 12 * k, 42 * k, ow - 20 * k, d ? 0x8090B0FFu : s ? C_TITLE_T : TP_NAME_T, d ? 0x607090FFu : s ? C_TITLE_B : TP_NAME_B, opt[i]);
+    }
+}
+
+/* the cup's page: its name, its four courses, SAVE / CANCEL */
+static void cp_edit(int w, int h, float k) {
+    float W = (float)w;
+    const CtCup *c = &g_cp.edit;
+    int s = g_cp.esel;
+    tp_screen(w, h, k, g_cp.is_new ? "NEW CUP" : "EDIT CUP");
+    float nw = 760 * k, nh = 84 * k, nx = (W - nw) / 2, ny = 136 * k;
+    tp_glass(nx, ny, nw, nh, k, s == 0);
+    mtext(nx + 28 * k, ny + 24 * k, 34 * k, TP_NAME_T, TP_NAME_B, "NAME");
+    tp_text_c(nx + nw / 2 + 70 * k, ny + 16 * k, 50 * k, nw - 300 * k, s == 0 ? C_TITLE_T : TP_NAME_T, s == 0 ? C_TITLE_B : TP_NAME_B, c->name[0] ? c->name : "-");
+    float cw = 262 * k, gap = 22 * k, ph = 150 * k, tnh = 40 * k, x0 = (W - 4 * cw - 3 * gap) / 2, y0 = 296 * k;
+    for (int i = 0; i < 4; i++) {
+        float x = x0 + (float)i * (cw + gap);
+        bool sel = s == i + 1;
+        char num[4];
+        snprintf(num, sizeof num, "%d", i + 1);
+        tp_text_c(x + cw / 2, y0 - 50 * k, 36 * k, cw, sel ? C_TITLE_T : TP_NAME_T, sel ? C_TITLE_B : TP_NAME_B, num);
+        if (c->e[i] != CT_NONE) { cp_tile(cp_index(c->e[i]), x, y0, cw, ph, tnh, k, sel); continue; }
+        if (sel) round_box(x - 7 * k, y0 - 7 * k, cw + 14 * k, ph + tnh + 14 * k, 14 * k, cp_rim(0.12f));
+        round_box(x - 3 * k, y0 - 3 * k, cw + 6 * k, ph + tnh + 6 * k, 10 * k, sel ? 0xFFFFFFFFu : 0x7C9CE8FFu);
+        round_box(x, y0, cw, ph + tnh, 8 * k, sel ? 0x1C3CA8FFu : 0x0A1A58FFu);
+        float pz = 56 * k, pcx = x + cw / 2, pcy = y0 + ph / 2;
+        rect(pcx - pz / 2, pcy - pz * 0.1f, pz, pz * 0.2f, 0xFFFFFFC0u);
+        rect(pcx - pz * 0.1f, pcy - pz / 2, pz * 0.2f, pz, 0xFFFFFFC0u);
+        tp_text_c(x + cw / 2, y0 + ph + (tnh - 24 * k) / 2, 24 * k, cw - 12 * k, TP_NAME_T, TP_NAME_B, "ADD COURSE");
+    }
+    static const char *const BTN[2] = {"SAVE", "CANCEL"};
+    float bw = 280 * k, bh = 76 * k, by = 552 * k;
+    for (int b = 0; b < 2; b++) {
+        bool sel = s == 5 + b, dim = b == 0 && !cp_cup_full(c);
+        float bx = b ? W / 2 + 20 * k : W / 2 - 20 * k - bw;
+        if (sel) round_box(bx - 5 * k, by - 5 * k, bw + 10 * k, bh + 10 * k, 16 * k, cp_rim(0.15f));
+        round_box(bx, by, bw, bh, 12 * k, sel ? 0x3C7CF0FFu : 0x0A1A58FFu);
+        tp_text_c(bx + bw / 2, by + 14 * k, 46 * k, bw - 20 * k, dim ? 0x8090B0FFu : sel ? C_TITLE_T : TP_NAME_T, dim ? 0x607090FFu : sel ? C_TITLE_B : TP_NAME_B, BTN[b]);
+    }
+    tp_hint(w, h, k, s == 0 ? "A: TYPE THE CUP'S NAME   B: BACK" : s <= 4 ? "A: PICK THIS COURSE   LEFT/RIGHT: THE OTHERS   B: BACK"
+                     : s == 5 ? (cp_cup_full(c) ? "A: SAVE THE CUP" : "PICK ALL 4 COURSES TO SAVE") : "A: BACK WITHOUT SAVING");
+}
+
+/* the name's keyboard */
+static void cp_keys(int w, int h, float k) {
+    float W = (float)w;
+    tp_screen(w, h, k, "CUP NAME");
+    const char *nm = g_cp.edit.name;
+    float nw = 760 * k, nh = 84 * k, nx = (W - nw) / 2, ny = 136 * k;
+    tp_glass(nx, ny, nw, nh, k, false);
+    char shown[sizeof g_cp.edit.name + 2];
+    snprintf(shown, sizeof shown, "%s%s", nm, strlen(nm) < CP_NAME_MAX && (s_anim / 20) & 1 ? "_" : " ");
+    tp_text_c(W / 2, ny + 16 * k, 50 * k, nw - 40 * k, C_TITLE_T, C_TITLE_B, shown);
+    float kw = 96 * k, kh = 66 * k, gap = 10 * k, pitch = 78 * k, x0 = (W - 10 * kw - 9 * gap) / 2, y0 = 250 * k;
+    for (int i = 0; i < 43; i++) {
+        float x, y = y0 + (float)(i < 40 ? i / CP_KEYS_COLS : 4) * pitch, ww;
+        char lab[8];
+        if (i < 40) x = x0 + (float)(i % CP_KEYS_COLS) * (kw + gap), ww = kw, lab[0] = CP_KEYCHARS[i], lab[1] = 0;
+        else {
+            static const int C0[3] = {0, 4, 7}, CN[3] = {4, 3, 3};
+            static const char *const L[3] = {"SPACE", "DELETE", "OK"};
+            x = x0 + (float)C0[i - 40] * (kw + gap), ww = (float)CN[i - 40] * kw + (float)(CN[i - 40] - 1) * gap;
+            snprintf(lab, sizeof lab, "%s", L[i - 40]);
+        }
+        bool sel = i == g_cp.sel;
+        if (sel) round_box(x - 5 * k, y - 5 * k, ww + 10 * k, kh + 10 * k, 14 * k, cp_rim(0.15f));
+        round_box(x - 2 * k, y - 2 * k, ww + 4 * k, kh + 4 * k, 11 * k, sel ? 0xFFFFFFFFu : 0x7C9CE8FFu);
+        round_box(x, y, ww, kh, 10 * k, sel ? 0x3C7CF0FFu : 0x0A1A58F0u);
+        tp_text_c(x + ww / 2, y + 12 * k, 40 * k, ww - 12 * k, sel ? C_TITLE_T : TP_NAME_T, sel ? C_TITLE_B : TP_NAME_B, lab);
+    }
+    tp_hint(w, h, k, "A: TYPE   B: DELETE   START: DONE");
+}
+
+void menu_ct_pick(int w, int h) {
+    int page = g_cp.page ? g_cp.page : g_cp.cover;
+    if (!page || menu_is_open()) return;
+    menu_font_load();
+    if (!begin(w, h, false)) return;
+    cp_load_base();
+    s_anim = g_cp.t, s_cp_budget = 3;
+    float k = (float)h / 720.0f;
+    if ((float)w / 1280.0f < k) k = (float)w / 1280.0f;
+    switch (page) {
+    case CP_GRID: cp_grid(w, h, k); break;
+    case CP_CUPS: case CP_ACT: case CP_DEL:
+        cp_cups(w, h, k);
+        if (page == CP_ACT && g_cp.cup > 0 && g_cp.cup <= g_ct_ncups) {
+            static const char *const OPT[3] = {"PLAY", "EDIT", "DELETE"};
+            cp_popup(w, h, k, g_ct_cups[g_cp.cup - 1].name, NULL, 3, OPT, false, g_cp.sel, cp_cup_full(&g_ct_cups[g_cp.cup - 1]) ? 0 : 1);
+        } else if (page == CP_DEL && g_cp.cup > 0 && g_cp.cup <= g_ct_ncups) {
+            static const char *const OPT[2] = {"YES", "NO"};
+            cp_popup(w, h, k, "DELETE CUP?", g_ct_cups[g_cp.cup - 1].name, 2, OPT, true, g_cp.sel, 0);
+        }
+        break;
+    case CP_EDIT: cp_edit(w, h, k); break;
+    case CP_KEYS: cp_keys(w, h, k); break;
+    default: break;
+    }
+    if (g_cp.notice_t > 0) tp_text_c((float)w / 2, (float)h - 92 * k, 30 * k, (float)w - 80 * k, C_TITLE_T, C_TITLE_B, g_cp.notice);
+    if (!g_cp.page && g_cp.cover) { /* picked: fade to black, held until the game's next screen (ctpick.c clears cover) */
+        int a = g_cp.cover_t * 255 / 12;
+        rect(0, 0, (float)w, (float)h, (uint32_t)(a > 255 ? 255 : a));
     }
     end();
 }

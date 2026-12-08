@@ -43,7 +43,18 @@ def _overlap_cell(a,b,c,x0,z0,x1,z1):
         if max(tv)<min(cv) or min(tv)>max(cv): return False
     return True
 
-def write(b, flags=None, max_leaf=24, max_depth=5, order='xz'):
+_overlap_tri=_overlap_cell  # (write's own _overlap_cell, bounding boxes, hides this name)
+
+def _inside(a,b,c,x,z):
+    """(x, z) inside the triangle's XZ projection"""
+    d1=(x-b[0])*(a[2]-b[2])-(a[0]-b[0])*(z-b[2]); d2=(x-c[0])*(b[2]-c[2])-(b[0]-c[0])*(z-c[2]); d3=(x-a[0])*(c[2]-a[2])-(c[0]-a[0])*(z-a[2])
+    return not ((d1<0 or d2<0 or d3<0) and (d1>0 or d2>0 or d3>0))
+
+def write(b, flags=None, max_leaf=24, max_depth=5, order='xz', whole=False, exact=False):
+    # whole (tools/wiitrack.py): triangles covering a cell entirely don't count towards splitting it (splitting
+    # never sheds them), so huge triangles (Wii fall planes) don't split every cell they cross down to max_depth
+    # exact (tools/wiitrack.py): a triangle is listed in the cells its shape (plus the margin) touches, not its box's:
+    # a long diagonal triangle's box covers about twice the cells (New Snow's open snowfields: 2 million entries)
     V=b.verts; T=b.tris
     # grid bounds from verts
     xs=[v[0] for v in V]; zs=[v[2] for v in V]
@@ -54,13 +65,18 @@ def write(b, flags=None, max_leaf=24, max_depth=5, order='xz'):
     MARGIN=50.0
     def _overlap_cell(a,b,c,x0,z0,x1,z1):
         # bounding-box overlap like the original grids, plus a margin (the game does the exact test)
-        return not (max(a[0],b[0],c[0])<x0-MARGIN or min(a[0],b[0],c[0])>x1+MARGIN or max(a[2],b[2],c[2])<z0-MARGIN or min(a[2],b[2],c[2])>z1+MARGIN)
+        if max(a[0],b[0],c[0])<x0-MARGIN or min(a[0],b[0],c[0])>x1+MARGIN or max(a[2],b[2],c[2])<z0-MARGIN or min(a[2],b[2],c[2])>z1+MARGIN: return False
+        return not exact or _overlap_tri(a,b,c,x0-MARGIN,z0-MARGIN,x1+MARGIN,z1+MARGIN)
     table=[]; lists=[]
     def make(cell_tris,x0,z0,size,depth):
         """returns entry tuple; appends children to table as needed"""
+        if whole and len(cell_tris)>max_leaf and depth<max_depth:
+            inside=lambda t: all(_inside(*pos[t],x,z) for x in (x0,x0+size) for z in (z0,z0+size))
+            if sum(1 for t in cell_tris if not inside(t))<=max_leaf: depth=max_depth
         if len(cell_tris)>max_leaf and depth<max_depth:
             base=len(table)
             table.extend([None]*4)
+            if len(table)>0x10000: raise struct.error('BCO grid past 65536 entries')  # (it would fail at the end anyway)
             h=size/2
             kids=[]
             for qi in range(4):

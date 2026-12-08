@@ -1134,6 +1134,7 @@ int main(int argc, char **argv) {
      * --kbd-players N: the keyboard plays as players 1-N too (testing split screen),
      * --hud-log N: log the race HUD's pictures at race frame N (mkdd.log, "hudlog") */
     static char arg_disc[MAX_PATH];
+    uint32_t lan_port = 0; /* --lan-port N (testing): the LAN tunnel's UDP port instead of 51900 */
 #ifdef _WIN32
     bool want_launcher = GetAsyncKeyState(VK_SHIFT) < 0, no_launcher = false;
 #else
@@ -1144,6 +1145,7 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[i], "--launcher")) want_launcher = true;
         else if (!strcmp(argv[i], "--play")) no_launcher = true;
         else if (!strcmp(argv[i], "--free-vi")) s_free_vi = true; /* testing: the game keeps its own 59.94 Hz clock */
+        else if (!strcmp(argv[i], "--lan-port") && i + 1 < argc) lan_port = (uint32_t)atoi(argv[++i]); /* testing: two LAN instances on one PC (each its own folder, lan_peer=127.0.0.1:<the other's port>) */
         else if (!strcmp(argv[i], "--kbd-players") && i + 1 < argc) {
             int n = atoi(argv[++i]);
             s_kbd_players = n < 1 ? 1 : n > 4 ? 4 : n;
@@ -1209,6 +1211,7 @@ int main(int argc, char **argv) {
     }
     g_lan_on = g_set.lan;
     snprintf(g_lan_peer, sizeof g_lan_peer, "%s", g_set.lan_peer);
+    if (lan_port) g_lan_port = lan_port;
 
     if (!gfx_open(g_win.win_w, g_win.win_h)) {
 #ifdef _WIN32
@@ -1363,6 +1366,7 @@ int main(int argc, char **argv) {
             if (g_set.border && !wide && !title && racing) menu_border(w, h);
             if (!menu_is_open() && charpack_select_active()) menu_char_hint(w, h);
             menu_trick_pick(w, h);
+            menu_ct_pick(w, h);
             menu_trick_guide(w, h);
             menu_draw(w, h, s_fps, perf);
         } else menu_loading(w, h, "BOOTING", NULL, 0.8f);

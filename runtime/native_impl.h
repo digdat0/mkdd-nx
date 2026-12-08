@@ -98,6 +98,8 @@ uint64_t i_FUN_802b1f60(Ctx *c, uint8_t *M, ARGS);
 uint64_t i_FUN_802b2174(Ctx *c, uint8_t *M, ARGS);
 uint64_t i_FUN_802be4cc(Ctx *c, uint8_t *M, ARGS);
 uint64_t i_FUN_802be8d4(Ctx *c, uint8_t *M, ARGS);
+/* customtrack.c's: every race's course load (custom tracks, SINGLE COURSE, custom cups) */
+uint64_t i_loadCourseData__6ResMgrF9ECourseIDQ26ResMgr11CourseOrder(Ctx *c, uint8_t *M, ARGS);
 uint64_t i_comebackRescure__13RivalBodyCtrlFP7CLPointb(Ctx *c, uint8_t *M, ARGS);
 uint64_t i_calc__10GeoItemBoxFv(Ctx *c, uint8_t *M, ARGS);
 uint64_t i_FUN_80226f1c(Ctx *c, uint8_t *M, ARGS);

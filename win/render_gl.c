@@ -559,10 +559,14 @@ static const char *volatile s_shot_path;
 void render_capture(const char *path) { s_shot_path = path; }
 static void capture_maybe(void) {
     static int enabled = -1;
-    static unsigned n, calls;
-    if (enabled < 0) enabled = cfg_flag("dk_capture");
+    static unsigned n, calls, every = 300, keep = 8;
+    if (enabled < 0) {
+        enabled = cfg_flag("dk_capture");
+        const char *e = getenv("MKDD_SHOT_EVERY"); /* test: a shot every n frames, the last 64 kept */
+        if (e && atoi(e) > 0) every = (unsigned)atoi(e), keep = 64;
+    }
     const char *shot = s_shot_path;
-    if (!shot && (!enabled || ++calls % 300)) return;
+    if (!shot && (!enabled || ++calls % every)) return;
     s_shot_path = NULL;
     uint32_t w = (uint32_t)D.swap_w, h = (uint32_t)D.swap_h;
     uint8_t *p = malloc((size_t)w * h * 4);
@@ -571,7 +575,7 @@ static void capture_maybe(void) {
     glReadPixels(0, 0, (GLsizei)w, (GLsizei)h, GL_RGBA, GL_UNSIGNED_BYTE, p);
     char path[128];
     if (shot) snprintf(path, sizeof path, "%s", shot);
-    else snprintf(path, sizeof path, "logs/dk_shot_%u.ppm", n++ % 8);
+    else snprintf(path, sizeof path, "logs/dk_shot_%u.ppm", n++ % keep);
     FILE *f = fopen(path, "wb");
     if (f) {
         fprintf(f, "P6\n%u %u\n255\n", w, h);

@@ -31,6 +31,8 @@ def disc_sources(rel):
     """the disc files a pack file is rebuilt from (paths as the disc's), most likely first"""
     p = rel.split("/")
     if p[:3] == ["mods", "trick", "files"]:
+        if p[-1] == "menu.arc":  # the mode page's: its trophy icon (CUSTOM CUP) is courseselect.arc's
+            return ["/".join(p[3:]), "/".join(p[3:-1] + ["courseselect.arc"])]
         return ["/".join(p[3:])]
     if p[:4] == ["mods", "trick", "tracks", "Course"]:
         return ["Course/" + p[4], "Course/Mini7.arc", "Course/Waluigi.arc"]  # the cup tracks (Tnn.arc) are built on Cookie Land's
@@ -144,11 +146,11 @@ def read_pak(path):
     return got
 
 
-TITLES = (b"entry_trick.bti", b"mozi_trickbattle.bti")
+TITLES = (b"entry_trick.bti", b"mozi_trickbattle.bti", b"entry_custom.bti", b"entry_cup.bti")  # the last two: the SINGLE RACE and CUSTOM CUP rows' (newer menu.arc)
 
 
 def blank_titles(rel, d):
-    """menu.arc with its TRICK STYLE titles blank: the app letters them from the disc's MarioFont when it unpacks
+    """menu.arc with its TRICK STYLE (and custom rows') titles blank: the app letters them from the disc's MarioFont when it unpacks
     (runtime/trickpak.c), so an installed (lettered) copy packs the same as menu4.py's"""
     if not rel.endswith("SceneData/English/menu.arc") or d[:4] != b"RARC":
         return d
@@ -166,7 +168,7 @@ def blank_titles(rel, d):
             t = off + struct.unpack(">I", d[off + 0x1C:off + 0x20])[0]
             d[t:t + 256 * 32] = bytes(256 * 32)
             done += 1
-    assert done == 2, f"{rel}: the two TRICK STYLE titles not found"
+    assert done >= 2, f"{rel}: the two TRICK STYLE titles not found"
     return bytes(d)
 
 

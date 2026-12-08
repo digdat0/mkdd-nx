@@ -233,6 +233,9 @@ it over Wi-Fi instead: turn on **Multiplayer > LAN play** in the − menu on eac
 **Restart now**, then pick **Wi-Fi mode** on the title screen. Every console needs this version of
 MKDD-NX, and all of them must be on the same Wi-Fi network.
 
+- Each player picks their own character pair and kart (the original game hands them out at random),
+  through AdolescentSeagull's LAN Character/Kart Selection, built in: use a clean disc image, not one
+  with that patch applied.
 - **Standard game only:** level pack OFF. Retro Track Grand Prix and its Baby Mode / Classic can't
   (their LAN mode runs code the app doesn't have), and MKDD Plus hasn't been tested.
 - From the first Wi-Fi mode screen until the app restarts, the port's gameplay changes (cheats,
@@ -314,6 +317,9 @@ come from the [doldecomp/mkdd](https://github.com/doldecomp/mkdd) decompilation 
   and its Baby Mode and Classic versions,
   with additional credits to **ShaneMGD**, **LMFinish**, **AdolescentSeagull**, **Tarsa**, **Yoshi2** and
   **Cristian64**. The mod is not included here: get it from its own page.
+- **AdolescentSeagull**, for [LAN Character/Kart Selection v1.0](https://www.youtube.com/watch?v=w3-6gucV-iM),
+  the LAN mode character and kart selection built in here (`tools/lansel.py` moves its code to a
+  section of its own; `runtime/lansel_patch.h` is the result).
 - The creators of the custom characters on [GameBanana](https://gamebanana.com/games/6555) and the
   [MKDD wiki](https://mkdd.org/wiki/List_of_Custom_Characters/). None are included here: each
   character's author is kept in its `character.ini` (or its pack's `modinfo.ini`).

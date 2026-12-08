@@ -1405,6 +1405,7 @@ int main(int argc, char **argv) {
             if (g_set.border && !wide && !title && racing) menu_border(w, h);
             if (!menu_is_open() && charpack_select_active()) menu_char_hint(w, h);
             menu_trick_pick(w, h);
+            menu_ct_pick(w, h);
             menu_trick_guide(w, h);
             menu_draw(w, h, s_fps, perf);
         } else menu_loading(w, h, "BOOTING", NULL, 0.8f); /* (not screen(): gfx_swap below would then show a black frame after each) */

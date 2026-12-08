@@ -344,6 +344,17 @@ static bool s_trick_on;
 void disc_overlay_set_trick(const char *dir) { s_trick_dir = dir; }
 bool disc_overlay_trick(void) { return s_ext && s_trick_on; }
 const char *disc_overlay_trick_dir(void) { return s_trick_on ? s_trick_dir : NULL; }
+/* ---- switchable files (custom tracks, customtrack.c) ----
+ * Custom tracks are too many to lay out at start-up (their music alone is over the disc's 4 GB), so the
+ * overlay ends with DYN_FILES windows, each an extent of DYN_SIZE(k) made-up bytes read from whatever SD
+ * file disc_dyn_set last gave it (past that file's end: zeros). The runtime points the game's file table
+ * entries (in RAM) at a window's offset and the file's size. */
+static bool s_dyn_want;
+static uint64_t s_dyn_voff[DYN_FILES];
+static int s_dyn_file[DYN_FILES] = {-1};
+static bool s_dyn_on;
+void disc_overlay_set_dyn(bool on) { s_dyn_want = on; }
+bool disc_overlay_dyn(void) { return s_ext && s_dyn_on; }
 /* Course/<arena>.arc: the arenas; CourseName/MiniN_name.bti: their course intro names */
 static const char *const TRICK_TOPS[] = {"Course", "CourseName"};
 #define TRICK_NAME "Trick"
@@ -466,8 +477,8 @@ static bool trick_source(const char *rel, char *path, size_t len) { return sub_s
 bool disc_overlay(const char *mod_dir, char *err, size_t errlen) {
     if (!s_file) { snprintf(err, errlen, "no disc image open"); return false; }
     if (s_ext) return true;
-    if (!mod_dir && !(s_lang_dir && s_lang_name) && !s_extra_dir && !s_trick_dir) { snprintf(err, errlen, "no mod and no language"); return false; }
-    const char *what = mod_dir ? mod_dir : s_lang_dir ? s_lang_dir : s_trick_dir ? s_trick_dir : s_extra_dir;
+    if (!mod_dir && !(s_lang_dir && s_lang_name) && !s_extra_dir && !s_trick_dir && !s_dyn_want) { snprintf(err, errlen, "no mod and no language"); return false; }
+    const char *what = mod_dir ? mod_dir : s_lang_dir ? s_lang_dir : s_trick_dir ? s_trick_dir : s_extra_dir ? s_extra_dir : "custom tracks";
     char path[512];
     long dol_size = 0, fst_size = 0;
     uint8_t *fst = NULL;
@@ -537,7 +548,7 @@ bool disc_overlay(const char *mod_dir, char *err, size_t errlen) {
         s_trick_on = trick_files > 0;
     }
     uint32_t n = BE32(fst + 8);
-    s_files = calloc(n + 1, sizeof *s_files);
+    s_files = calloc(n + 1 + DYN_FILES, sizeof *s_files);
     s_seen = calloc(n + 1, 1);
     if (!s_files || !s_seen) goto oom;
 
@@ -636,6 +647,19 @@ bool disc_overlay(const char *mod_dir, char *err, size_t errlen) {
         voff += x.size;
         if (voff > 0xFFFFFFFFull) { snprintf(err, errlen, "%s: the files are over 4 GB", what); goto fail; }
     }
+    s_dyn_on = false;
+    if (s_dyn_want) {
+        for (int k = 0; k < DYN_FILES; k++) {
+            voff = (voff + OV_ALIGN - 1) & ~(uint64_t)(OV_ALIGN - 1);
+            if (voff + DYN_SIZE(k) > 0xFFFFFFFFull || s_nfiles >= 0xFFFF || !(s_files[s_nfiles] = strdup(""))) break;
+            s_dyn_voff[k] = voff;
+            s_dyn_file[k] = (int)s_nfiles;
+            if (!add_ext(&cap, (Extent){voff, 0, DYN_SIZE(k), X_FILE, (uint16_t)s_nfiles++, NULL})) goto oom;
+            voff += DYN_SIZE(k);
+            s_dyn_on = k == DYN_FILES - 1;
+        }
+        if (!s_dyn_on) rt_log("tracks: no room on the disc for the custom tracks' files (%.0f MB used)", (double)voff / 1048576);
+    }
     if (mod_dir) {
         const char *slash = strrchr(mod_dir, '/');
         snprintf(s_mod_name, sizeof s_mod_name, "%s", slash ? slash + 1 : mod_dir);
@@ -663,7 +687,7 @@ oom:
     snprintf(err, errlen, "out of memory");
 fail:
     s_from_streams = 0;
-    s_lang_on = s_trick_on = false;
+    s_lang_on = s_trick_on = s_dyn_on = false;
     free(image_fst);
     overlay_free();
     return false;
@@ -671,6 +695,33 @@ fail:
 
 bool disc_overlay_active(void) { return s_ext && s_is_mod; }
 const char *disc_overlay_name(void) { return s_ext && s_is_mod ? s_mod_name : NULL; }
+
+/* window k reads path from now on; its disc offset and the file's size (capped at the window's) */
+bool disc_dyn_set(int k, const char *path, uint32_t *voff, uint32_t *size) {
+    if (!s_ext || !s_dyn_on || k < 0 || k >= DYN_FILES || !path) return false;
+    long sz = file_size(path);
+    if (sz <= 0) return false;
+    char *dup = strdup(path);
+    if (!dup) return false;
+    int f = s_dyn_file[k];
+    pmutex_lock(&s_lock);
+    pmutex_lock(&s_io);
+    if (strcmp(s_files[f], path)) {
+        for (unsigned i = 0; i < OPEN_FILES; i++)
+            if (s_open[i].f && s_open[i].file == f) fclose(s_open[i].f), s_open[i].f = NULL, s_open[i].used = 0;
+        free(s_files[f]);
+        s_files[f] = dup, dup = NULL;
+        if (s_seen) s_seen[f] = 0;
+        s_win.len = 0; /* the read-ahead window may hold the old file's bytes */
+        s_layout++;
+    }
+    pmutex_unlock(&s_io);
+    pmutex_unlock(&s_lock);
+    free(dup);
+    *voff = (uint32_t)s_dyn_voff[k];
+    *size = (uint32_t)(sz < (long)DYN_SIZE(k) ? sz : (long)DYN_SIZE(k));
+    return true;
+}
 
 /* Read n bytes at disc offset off. Missing CISO blocks and reads past the end are zero.
  * The part the read-ahead window doesn't have is read from the file without s_lock held, so the

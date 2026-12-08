@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "charpack.h"
+#include "customtrack.h"
 #include "coins.h"
 #include "route.h"
 #include "trickfx.h"
@@ -38,6 +39,10 @@ uint64_t i_FUN_8018c878(Ctx *c, uint8_t *M, ARGS) {
     } else if (battle_on() && a1 >= 4 && a1 <= 7 && (int32_t)a2 < 4) {
         rt_log("battle cpus: mode %u, %d players, 4 karts", (unsigned)a1, (int)(int32_t)a3);
         ctx_set_gpr(c, 5, 4);
+    } else if (a1 == 1 && !s_net && (int32_t)a3 == 1 && ct_single_on()) { /* SINGLE COURSE: a Time Trial runs as a race against CPUs */
+        int karts = g_vs_karts >= 4 && g_vs_karts <= 8 ? (int)g_vs_karts : 8;
+        rt_log("tracks: single course, a Time Trial made a Versus race of %d karts", karts);
+        ctx_set_gpr(c, 4, 3), ctx_set_gpr(c, 5, (uint32_t)karts);
     } else if (a1 == 3) {
         int karts = versus_karts((int32_t)a2, (int32_t)a3, s_net);
         if (karts) ctx_set_gpr(c, 5, (uint32_t)karts);
@@ -1099,8 +1104,8 @@ static void bai_state(Ctx *c, uint8_t *M, uint32_t mode, uint32_t rm, int karts,
 #define SM_TA_TITLE 0xe38  /* MtamN */
 #define MENU_PAD 0x803527F8u /* the menu's JUTGamePad: +0x1c buttons pressed, +0x30 repeat */
 #define MENU_A 0x100u
-#define MENU_UP 0x08000000u
-#define MENU_DOWN 0x04000000u
+#define MENU_UP (0x08000000u | 0x0008u)   /* the stick or the D-pad: the 1-player rows' moves take either */
+#define MENU_DOWN (0x04000000u | 0x0004u)
 /* the two-row panes hidden on the three-row page: M4crsr4, M4crsr5, MNgpP11, MgpmN2, N_Mode12,
  * N_Pw_gp1; the 2-player page's own that it has no use for: MNvsP21, MvsN, N_Pw_vs */
 static const uint32_t SM_HIDE[] = {0xda8, 0xdb4, 0xdcc, 0xe20, 0xe50, 0xeec, SM_VS_PIC, SM_VS_TITLE, SM_PW_VS};
@@ -1133,38 +1138,56 @@ static uint32_t mode1_bar(Ctx *c, uint8_t *M, uint32_t m, char n) {
     }
     return 0;
 }
-/* ---- the fourth row (TRICKS) ----
- * The trick competition's menu.arc (mods/trick, built from the disc's by the trick tools) has the
- * Battle row's panes cloned as row 4 (M4crsr6, M4bar6, MNtrP21, MtrickN; children Q*) and bones
- * appended to selectmode.bck: 134.. the three rows moved up to make room (given to their panes here,
- * on this page only), 147.. row 4's. The game knows three rows: with row 4 picked it is told Battle
- * (its panes animate as picked) and the picked look moves to row 4: the clones take the Battle
- * panes' animations (pane +0xf8, the transform animation; +4 the pane's bone), the Battle panes the
- * Grand Prix ones (not picked), the bars swap materials (their light is a colour animation of the
- * material). The bars have no transform animation of their own: they get N_Mode2's for their bones. */
+/* ---- the extra rows: TRICKS (row 4), SINGLE RACE (row 5) and CUSTOM CUP (row 6) ----
+ * The trick competition's menu.arc (mods/trick, built from the disc's by the trick tools: menu4.py) has the
+ * Battle row's panes cloned twice: row 4 (M4crsr6, M4bar6, MNtrP21, MtrickN; children Q*) and row 5 (M4crsr7,
+ * M4bar7, MNcuP21, McustN; children R*) and row 6 (M4crsr8, M4bar8, MNccP21, McupN; children S*), and bones
+ * appended to selectmode.bck: 134.. the three rows moved up to make room (given to their panes here), 147.. row 4's,
+ * 153.. row 5's, 158.. row 6's. An older menu.arc has fewer rows: only the rows found are shown. The game knows three rows: with an extra row picked it is told Battle
+ * (its panes animate as picked) and the picked look moves to that row: its clones take the Battle panes'
+ * animations (pane +0xf8, the transform animation; +4 the pane's bone), the Battle panes a still row's (not
+ * picked), the bars swap materials (their light is a colour animation of the material). The bars have no
+ * transform animation of their own: they get N_Mode2's for their bones.
+ * TRICKS' A decides Battle (a trick battle, its picked look kept). SINGLE RACE's A decides Grand Prix (a one-race
+ * Grand Prix against CPUs: ctpick.c makes its race the last), CUSTOM CUP's Grand Prix
+ * (the course and the cup are picked on the custom pages over the course page, ctpick.c; customtrack.c plays
+ * them); decided, the row takes
+ * the decided row's look and the engine class panes come beside it. */
 #define BONE_SOLO 134u
 #define BONE_TRICK_PW 151u /* the engine class panes beside row 4 */
 #define BONE_VS_PW 152u    /* Versus's engine class panes (N_Pw_vs), moved up with its row (the 2-4 player page) */
+#define BONE_SR_PW 157u    /* Grand Prix's engine class panes (N_Pw_gp2) beside row 5 */
+#define BONE_CU_PW 162u    /* Grand Prix's (N_Pw_gp2) beside row 6 */
 #define SM_ANIM(e) ((e) - 4) /* an entry's animation, before its pane */
 /* the rows' panes (entries), in the order of menu4.py's SOLO_BONES */
 static const uint32_t ROW_PANES[13] = {0xc1c, 0xf94, 0xc40, 0xcac, 0xcf4, 0xc28, 0xfa0, 0xc4c, 0xcc4, 0xc34, 0xfac, 0xc70, 0xcdc};
 #define ROW_BARS(i) ((i) == 1 || (i) == 6 || (i) == 10)
 enum { TR_CRSR, TR_BAR, TR_PIC, TR_TITLE, TR_COUNT };
-static const char *const TR_TAGS[TR_COUNT] = {"M4crsr6", "M4bar6", "MNtrP21", "MtrickN"};
+enum { XR_TRICK, XR_SINGLE, XR_CUP, XR_N }; /* the extra rows */
+static const char *const XR_TAGS[XR_N][TR_COUNT] = {
+    {"M4crsr6", "M4bar6", "MNtrP21", "MtrickN"}, {"M4crsr7", "M4bar7", "MNcuP21", "McustN"}, {"M4crsr8", "M4bar8", "MNccP21", "McupN"}};
+static const char *const XR_TITLE_KID[XR_N] = {"Qmini", "Rmini", "Smini"}; /* the row titles' pictures (their own texture: never swapped) */
 static const uint32_t TR_SRC[TR_COUNT] = {0xc34, 0xfac, 0xc70, 0xcdc}; /* Battle's: M4crsr3, M4bar3, MNminP21, MminiN */
 static const uint32_t TR_GP[TR_COUNT] = {0xc1c, 0xf94, 0xc40, 0xcac};  /* Grand Prix's */
-static const int TR_ROW[TR_COUNT] = {9, 10, 11, 12};                   /* their places in ROW_PANES */
+static const int TR_ROW[TR_COUNT] = {9, 10, 11, 12};                   /* Battle's places in ROW_PANES */
+static const int GP_ROW[TR_COUNT] = {0, 1, 2, 3};                      /* Grand Prix's */
+static const int VS_ROW[TR_COUNT] = {5, 6, 7, 8};                      /* Versus's (Time Trial's on the 1-player page) */
 #define KID_MAX 8
 static struct {
     bool on, picked, decided;
-    uint32_t cur, prev, age; /* the mode the game is told, the one before, frames since */
-    uint32_t pane[TR_COUNT], kid[2][KID_MAX], kid_anim[KID_MAX]; /* kid[0] the clones' children, kid[1] Battle's */
+    int nx, row;                    /* the extra rows there are (1 to 3), the picked one */
+    uint32_t dmode;                 /* a custom row decided as: 0 Grand Prix, 1 Versus, 2 Time Trial */
+    uint32_t pulse;                 /* frames since SINGLE RACE decided Time Trial (its initials page is A'd through) */
+    uint32_t cur, prev, age;        /* the mode the game is told, the one before, frames since */
+    uint32_t pane[XR_N][TR_COUNT], xkid[XR_N][KID_MAX], bkid[KID_MAX], kid_anim[KID_MAX]; /* clones' children, Battle's */
     int kids;
     uint32_t kid_src[KID_MAX][4], kid_cp[KID_MAX][4]; /* Battle's children's material animations, their still copies */
     uint32_t kid_tcp[KID_MAX];                        /* the still copies of their transform animations */
-    uint32_t kid_mat[2][KID_MAX]; /* the children pictures' own materials (0: not swapped: panes, the title) */
+    uint32_t xmat[XR_N][KID_MAX], bmat[KID_MAX]; /* the children pictures' own materials, Battle's (0: not swapped) */
     uint16_t idx[13], pw_vs_idx;
-    uint32_t anim[13], mat_off, bar_mat[4]; /* the bars' materials: Battle's, row 4's, Grand Prix's, Time Trial's */
+    uint32_t anim[13], mat_off, bar_mat[4]; /* the bars' materials: Battle's, -, Grand Prix's, Versus's (Time Trial's) */
+    uint16_t icon_idx[XR_N];                /* SINGLE RACE's wheel's and CUSTOM CUP's trophy's bones (0xffff: not placed here) */
+    float icon_t[XR_N], icon_a[XR_N];       /* their motion: frames lit, the angle (radians) */
 } s_tr;
 /* a new SceneMenu (after a race): the panes s_tr and the three-row page knew are gone, so their set-up
  * is redone on the new page (nothing written to the old panes) */
@@ -1214,11 +1237,12 @@ static uint32_t find_mat_off(Ctx *c, uint8_t *M, uint32_t bar_a, uint32_t bar_b,
     }
     return 0;
 }
-/* The clone's children pictures' materials (menu4.py) have no animations: their J2DMaterialAnmPointer
+/* The clones' children pictures' materials (menu4.py) have no animations: their J2DMaterialAnmPointer
  * (material +0x84, 0x44 bytes; freed by the material's destructor) is made here with the game's
  * operator new, a copy of Battle's, its animations (colour, texture SRT, pattern, TEV registers)
  * copies of Battle's kept in the exception vectors' unused tail (0x80001800-0x80003000; nothing of
- * the game's frees them) whose frames follow Battle's while Battle is not lit: the not-lit look. */
+ * the game's frees them) whose frames follow Battle's while Battle is not lit: the not-lit look. Both
+ * extra rows share the copies (a row not lit looks the same on either). */
 #define TR_SCRATCH 0x80001800u
 #define TR_SCRATCH_END 0x80003000u
 #define TR_ANM_COPY 0x100u /* bytes per animation copy (J2DAnm* objects are smaller) */
@@ -1245,43 +1269,181 @@ static void kid_anims(Ctx *c, uint8_t *M, bool battle_lit) {
     }
     for (int i = 0; i < s_tr.kids; i++) {
         memset(s_tr.kid_src[i], 0, sizeof s_tr.kid_src[i]), memset(s_tr.kid_cp[i], 0, sizeof s_tr.kid_cp[i]);
-        uint32_t ma = s_tr.kid_mat[0][i], mb = s_tr.kid_mat[1][i];
-        if (!ma) continue;
-        uint32_t bp = ld32(c, M, mb + MAT_ANM), ap = ld32(c, M, ma + MAT_ANM);
+        uint32_t mb = s_tr.bmat[i];
+        if (!mb) continue;
+        uint32_t bp = ld32(c, M, mb + MAT_ANM);
         if (!ram_ptr(bp)) continue;
-        if (!ram_ptr(ap)) {
-            ap = guest_new(c, M, ANM_PTR_SIZE);
-            if (!ap) continue;
-            mst(c, M, ma + MAT_ANM, 4, ap);
-        }
-        guest_copy(c, M, ap, bp, ANM_PTR_SIZE);
         for (int k = 0; k < 4; k++) {
             uint32_t src = ld32(c, M, bp + 4 * k);
-            if (!ram_ptr(src)) continue;
-            if (at + TR_ANM_COPY > TR_SCRATCH_END) { mst(c, M, ap + 4 * k, 4, 0); continue; }
+            if (!ram_ptr(src) || at + TR_ANM_COPY > TR_SCRATCH_END) continue;
             guest_copy(c, M, at, src, TR_ANM_COPY);
             if (battle_lit) mst(c, M, at + 8, 4, 0); /* frame 0: not lit */
-            mst(c, M, ap + 4 * k, 4, at);
             s_tr.kid_src[i][k] = src, s_tr.kid_cp[i][k] = at;
             at += TR_ANM_COPY;
         }
+        for (int r = 0; r < s_tr.nx; r++) {
+            uint32_t ma = s_tr.xmat[r][i], ap = ma ? ld32(c, M, ma + MAT_ANM) : 0;
+            if (!ma) continue;
+            if (!ram_ptr(ap)) {
+                ap = guest_new(c, M, ANM_PTR_SIZE);
+                if (!ap) continue;
+                mst(c, M, ma + MAT_ANM, 4, ap);
+            }
+            guest_copy(c, M, ap, bp, ANM_PTR_SIZE);
+            for (int k = 0; k < 4; k++) mst(c, M, ap + 4 * k, 4, s_tr.kid_cp[i][k]);
+        }
     }
+}
+/* ---- SINGLE RACE's and CUSTOM CUP's icons ----
+ * The custom rows' children are Battle's clones: lit, they took Battle's animations, which swing its three icons
+ * round the ring. These rows have one icon (the middle one, xMinP21), so it stays where it rests: the icon group
+ * and the icons always have the still copies (kid_tcp). The icon itself is placed here, each frame: its bone set to
+ * 0xffff (J2DPane::updateTransform, 0x8002A8A8, leaves it), its still pose read from the still copy
+ * (J2DAnmTransform::getTransform, vtable +0x10) into the pane (scale +0xcc, angles +0xb8 / +0xbc / +0xc0, offset
+ * +0xd4) and its matrix (+0x50) made (calcMtx, vtable +0x2c), then turned about its middle: the wheel steers left
+ * and right while SINGLE RACE is lit, the trophy turns round its upright axis while CUSTOM CUP is lit (drawn flat,
+ * the turn is its width), each easing back to rest when not. The trophy's material is a copy of the Grand Prix
+ * flag's (menu4.py: two light streaks over the texture); it is given the flag's texture SRT animation (cup_shine),
+ * so the flag's moving shine crosses it too. */
+#define XK_GROUP 1 /* the custom rows' children: xNminP22 (the icon group), then the three icons */
+#define XK_ICON 4  /* xMinP21, the middle icon */
+#define WHEEL_TURN 0.75f   /* the wheel's furthest turn, radians (43 degrees) */
+#define WHEEL_FRAMES 96.0f /* frames for a turn left, right and back */
+#define CUP_FRAMES 150.0f  /* frames for one turn of the trophy */
+#define J2D_MAT_ANM 0x84u  /* J2DMaterial: its J2DMaterialAnmPointer */
+#define J2D_MAT_TEXMTX 0x4cu /* J2DMaterial: J2DTexGenBlock's texture matrices (8 pointers) */
+static uint32_t xr_icon_pane(Ctx *c, uint8_t *M, int r) {
+    if (r == XR_TRICK || r >= s_tr.nx || s_tr.kids <= XK_ICON) return 0;
+    uint32_t q = s_tr.xkid[r][XK_ICON], hi, lo;
+    tag_of(r == XR_SINGLE ? "RMinP21" : "SMinP21", &hi, &lo);
+    return ram_ptr(q) && ld32(c, M, q + 0x10) == hi && ld32(c, M, q + 0x14) == lo ? q : 0;
+}
+/* CUSTOM CUP's trophy: the Grand Prix flag's (Mgpb1) texture SRT animation on its material, the flag's colour and TEV
+ * register animations not (the trophy keeps its material's own colours). Only a material with the flag's texture
+ * matrices takes it (an older menu.arc's trophy has none). */
+static void cup_shine(Ctx *c, uint8_t *M, uint32_t m) {
+    uint32_t q = xr_icon_pane(c, M, XR_CUP), hi, lo;
+    if (!q || !s_tr.mat_off) return;
+    tag_of("Mgpb1", &hi, &lo);
+    uint32_t flag = pane_find(c, M, ld32(c, M, m + TR_GP[TR_PIC]), hi, lo, 0);
+    uint32_t mq = ram_ptr(q) ? ld32(c, M, q + s_tr.mat_off) : 0, mg = ram_ptr(flag) ? ld32(c, M, flag + s_tr.mat_off) : 0;
+    uint32_t ag = ram_ptr(mg) ? ld32(c, M, mg + J2D_MAT_ANM) : 0;
+    if (!ram_ptr(mq) || !ram_ptr(ag) || !ram_ptr(ld32(c, M, ag + 4))) {
+        rt_log("menu: CUSTOM CUP icon: no shine (flag %08x, materials %08x %08x)", (unsigned)flag, (unsigned)mq, (unsigned)mg);
+        return;
+    }
+    int n = 0;
+    for (int k = 0; k < 8; k++) {
+        if (ld16(c, M, ag + 0x12 + 2 * k) == 0xffff) continue;
+        if (!ram_ptr(ld32(c, M, mq + J2D_MAT_TEXMTX + 4 * k))) {
+            rt_log("menu: CUSTOM CUP icon: no shine (its material has no texture matrix %d)", k);
+            return;
+        }
+        n++;
+    }
+    uint32_t aq = ld32(c, M, mq + J2D_MAT_ANM);
+    if (!ram_ptr(aq)) {
+        aq = guest_new(c, M, ANM_PTR_SIZE);
+        if (!aq) return;
+        mst(c, M, mq + J2D_MAT_ANM, 4, aq);
+    }
+    guest_copy(c, M, aq, ag, ANM_PTR_SIZE);
+    mst(c, M, aq, 4, 0), mst(c, M, aq + 0xc, 4, 0); /* no colour, no TEV registers: the SRT (+4) only */
+    s_tr.xmat[XR_CUP][XK_ICON] = 0; /* its own material always (never Battle's lit one) */
+    rt_log("menu: CUSTOM CUP icon: the Grand Prix flag's shine (%d texture matrices)", n);
+}
+static void xr_icons_setup(Ctx *c, uint8_t *M, uint32_t m) {
+    for (int r = 0; r < XR_N; r++) {
+        uint32_t q = xr_icon_pane(c, M, r);
+        s_tr.icon_idx[r] = q ? (uint16_t)ld16(c, M, q + 4) : 0xffff;
+        s_tr.icon_t[r] = s_tr.icon_a[r] = 0;
+    }
+    cup_shine(c, M, m);
+}
+static void xr_icons_off(Ctx *c, uint8_t *M) {
+    for (int r = 0; r < XR_N; r++) {
+        uint32_t q = xr_icon_pane(c, M, r);
+        if (q && s_tr.icon_idx[r] != 0xffff) mst(c, M, q + 4, 2, s_tr.icon_idx[r]);
+        s_tr.icon_idx[r] = 0xffff;
+    }
+}
+/* one custom row's icon this frame (lit: its row is the picked one, not yet decided) */
+static void xr_icon(Ctx *c, uint8_t *M, int r, bool lit) {
+    uint32_t q = xr_icon_pane(c, M, r), anim = s_tr.kids > XK_ICON ? s_tr.kid_tcp[XK_ICON] : 0;
+    if (!q || s_tr.icon_idx[r] == 0xffff || !ram_ptr(anim)) return;
+    const float pi = 3.14159265f;
+    float *t = &s_tr.icon_t[r], *a = &s_tr.icon_a[r];
+    if (r == XR_SINGLE) { /* steering: left, right, back, as long as it is lit */
+        if (lit) *t += 1, *a = WHEEL_TURN * sinf(2 * pi * *t / WHEEL_FRAMES);
+        else *t = 0, *a *= 0.8f;
+    } else { /* the trophy: round and round, then back to facing front (or its back: the same picture) */
+        if (lit) *a += 2 * pi / CUP_FRAMES;
+        else *a -= (*a - pi * roundf(*a / pi)) * 0.2f;
+        if (*a > 2 * pi) *a -= 2 * pi;
+    }
+    /* the still pose, as the game's animation would set it */
+    mst(c, M, q + 4, 2, 0xffff);
+    uint32_t old_sp = frame_push(c, M, 0x60), info = (uint32_t)ctx_gpr(c, 1) + 0x20;
+    const uint32_t args[3] = {anim, s_tr.icon_idx[r], info};
+    ctx_call_guest(c, ld32(c, M, ld32(c, M, anim) + 0x10), args, 3);
+    float sx = ldf(c, M, info), sy = ldf(c, M, info + 8), ox = ldf(c, M, info + 0x14), oy = ldf(c, M, info + 0x1c);
+    float ang[3] = {(float)(int16_t)ld16(c, M, info + 0xc), (float)(int16_t)ld16(c, M, info + 0x10), (float)(int16_t)ld16(c, M, info + 0xe)};
+    frame_pop(c, old_sp);
+    stf(c, M, q + 0xcc, sx), stf(c, M, q + 0xd0, sy), stf(c, M, q + 0xd4, ox), stf(c, M, q + 0xd8, oy);
+    for (int k = 0; k < 3; k++) stf(c, M, q + 0xb8 + 4 * k, ang[k] * (180.0f / 32768.0f));
+    const uint32_t self[1] = {q};
+    old_sp = frame_push(c, M, 0x20);
+    ctx_call_guest(c, ld32(c, M, ld32(c, M, q) + 0x2c), self, 1); /* calcMtx */
+    frame_pop(c, old_sp);
+    /* then turned about its middle (its box, +0x20): matrix * (T(c) A T(-c)) */
+    float b[4], P[12], A[6];
+    ldfn(c, M, q + 0x20, b, 4);
+    ldfn(c, M, q + 0x50, P, 12);
+    float cx = (b[0] + b[2]) * 0.5f, cy = (b[1] + b[3]) * 0.5f;
+    if (r == XR_SINGLE) {
+        float cs = cosf(*a), sn = sinf(*a);
+        A[0] = cs, A[1] = -sn, A[2] = cx - cs * cx + sn * cy, A[3] = sn, A[4] = cs, A[5] = cy - sn * cx - cs * cy;
+    } else {
+        float k = fabsf(cosf(*a));
+        if (k < 0.04f) k = 0.04f; /* edge on: a sliver, never nothing */
+        A[0] = k, A[1] = 0, A[2] = cx - k * cx, A[3] = 0, A[4] = 1, A[5] = 0;
+    }
+    for (int i = 0; i < 3; i++) {
+        float p0 = P[4 * i], p1 = P[4 * i + 1];
+        P[4 * i] = p0 * A[0] + p1 * A[3];
+        P[4 * i + 1] = p0 * A[1] + p1 * A[4];
+        P[4 * i + 3] += p0 * A[2] + p1 * A[5];
+    }
+    stfn(c, M, q + 0x50, P, 12);
 }
 static void four_rows(Ctx *c, uint8_t *M, uint32_t m, bool on) {
     if (on == s_tr.on) return;
     if (on) {
         uint32_t root = ld32(c, M, m + SM_MODE2);
-        for (int i = 0; i < TR_COUNT; i++) {
-            uint32_t hi, lo;
-            tag_of(TR_TAGS[i], &hi, &lo);
-            s_tr.pane[i] = pane_find(c, M, root, hi, lo, 0);
-            if (!s_tr.pane[i] || !ram_ptr(ld32(c, M, m + TR_SRC[i]))) return; /* the game's own menu.arc: three rows */
+        for (int i = 0; i < TR_COUNT; i++)
+            if (!ram_ptr(ld32(c, M, m + TR_SRC[i]))) return;
+        s_tr.nx = 0;
+        for (int r = 0; r < XR_N && s_tr.nx == r; r++) {
+            bool all = true;
+            for (int i = 0; i < TR_COUNT; i++) {
+                uint32_t hi, lo;
+                tag_of(XR_TAGS[r][i], &hi, &lo);
+                s_tr.pane[r][i] = pane_find(c, M, root, hi, lo, 0);
+                all = all && s_tr.pane[r][i];
+            }
+            if (all) s_tr.nx = r + 1;
         }
-        uint32_t ka[KID_MAX], kb[KID_MAX];
-        int na = pane_kids(c, M, s_tr.pane[TR_PIC], ka, 0, 0), nb = pane_kids(c, M, ld32(c, M, m + TR_SRC[TR_PIC]), kb, 0, 0);
-        int nt = pane_kids(c, M, s_tr.pane[TR_TITLE], ka, na, 0), nt2 = pane_kids(c, M, ld32(c, M, m + TR_SRC[TR_TITLE]), kb, nb, 0);
-        s_tr.kids = na == nb && nt == nt2 ? nt : 0;
-        for (int i = 0; i < s_tr.kids; i++) s_tr.kid[0][i] = ka[i], s_tr.kid[1][i] = kb[i], s_tr.kid_anim[i] = ld32(c, M, kb[i] + 0xf8);
+        if (!s_tr.nx) return; /* the game's own menu.arc: three rows */
+        uint32_t kb[KID_MAX], ka[KID_MAX];
+        int nb = pane_kids(c, M, ld32(c, M, m + TR_SRC[TR_PIC]), kb, 0, 0);
+        int nt = pane_kids(c, M, ld32(c, M, m + TR_SRC[TR_TITLE]), kb, nb, 0);
+        s_tr.kids = nt;
+        for (int r = 0; r < s_tr.nx; r++) {
+            int na = pane_kids(c, M, s_tr.pane[r][TR_PIC], ka, 0, 0), na2 = pane_kids(c, M, s_tr.pane[r][TR_TITLE], ka, na, 0);
+            if (na != nb || na2 != nt) s_tr.kids = 0;
+            for (int i = 0; i < na2 && i < KID_MAX; i++) s_tr.xkid[r][i] = ka[i];
+        }
+        for (int i = 0; i < s_tr.kids; i++) s_tr.bkid[i] = kb[i], s_tr.kid_anim[i] = ld32(c, M, kb[i] + 0xf8);
         uint32_t n2anim = ld32(c, M, m + SM_ANIM(SM_MODE2));
         for (int i = 0; i < 13; i++) {
             uint32_t p = ld32(c, M, m + ROW_PANES[i]);
@@ -1290,37 +1452,42 @@ static void four_rows(Ctx *c, uint8_t *M, uint32_t m, bool on) {
             mst(c, M, p + 4, 2, BONE_SOLO + (uint32_t)i);
             if (ROW_BARS(i)) mst(c, M, p + 0xf8, 4, n2anim);
         }
-        mst(c, M, s_tr.pane[TR_BAR] + 0xf8, 4, n2anim);
+        for (int r = 0; r < s_tr.nx; r++) mst(c, M, s_tr.pane[r][TR_BAR] + 0xf8, 4, n2anim);
         uint32_t pwv = ld32(c, M, m + SM_PW_VS);
         if (ram_ptr(pwv)) s_tr.pw_vs_idx = (uint16_t)ld16(c, M, pwv + 4), mst(c, M, pwv + 4, 2, BONE_VS_PW);
         uint32_t bar3 = ld32(c, M, m + TR_SRC[TR_BAR]);
-        s_tr.mat_off = find_mat_off(c, M, bar3, s_tr.pane[TR_BAR], ld32(c, M, m + TR_SRC[TR_CRSR]), s_tr.pane[TR_CRSR]);
+        s_tr.mat_off = find_mat_off(c, M, bar3, s_tr.pane[0][TR_BAR], ld32(c, M, m + TR_SRC[TR_CRSR]), s_tr.pane[0][TR_CRSR]);
         if (s_tr.mat_off) {
-            s_tr.bar_mat[0] = ld32(c, M, bar3 + s_tr.mat_off), s_tr.bar_mat[1] = ld32(c, M, s_tr.pane[TR_BAR] + s_tr.mat_off);
+            s_tr.bar_mat[0] = ld32(c, M, bar3 + s_tr.mat_off), s_tr.bar_mat[1] = 0;
             s_tr.bar_mat[2] = ld32(c, M, ld32(c, M, m + TR_GP[TR_BAR]) + s_tr.mat_off);
             s_tr.bar_mat[3] = ld32(c, M, ld32(c, M, m + ROW_PANES[6]) + s_tr.mat_off);
         }
-        /* the clone's children pictures have materials of their own (menu4.py), unlit: Battle's while row 4 is lit */
-        uint32_t qhi, qlo, pic_vt = ld32(c, M, s_tr.pane[TR_BAR]);
-        tag_of("Qmini", &qhi, &qlo);
+        /* the clones' children pictures have materials of their own (menu4.py), unlit: Battle's while their row is lit */
+        uint32_t pic_vt = ld32(c, M, s_tr.pane[0][TR_BAR]);
         for (int i = 0; i < s_tr.kids; i++) {
-            uint32_t a = s_tr.kid[0][i], b = s_tr.kid[1][i];
-            s_tr.kid_mat[0][i] = s_tr.kid_mat[1][i] = 0;
-            if (!s_tr.mat_off || ld32(c, M, a) != pic_vt || ld32(c, M, b) != pic_vt) continue;
-            if (ld32(c, M, a + 0x10) == qhi && ld32(c, M, a + 0x14) == qlo) continue; /* the TRICKS title */
-            uint32_t ma = ld32(c, M, a + s_tr.mat_off), mb = ld32(c, M, b + s_tr.mat_off);
+            uint32_t b = s_tr.bkid[i], mb = s_tr.mat_off ? ld32(c, M, b + s_tr.mat_off) : 0;
             uint32_t bp = ram_ptr(mb) ? ld32(c, M, mb + MAT_ANM) : 0; /* only the lit-coloured ones (colour, TEV registers) swap */
-            bool lights = ram_ptr(bp) && (ld32(c, M, bp) || ld32(c, M, bp + 0xc));
-            if (ram_ptr(ma) && ram_ptr(mb) && ma != mb && lights) s_tr.kid_mat[0][i] = ma, s_tr.kid_mat[1][i] = mb;
+            bool lights = s_tr.mat_off && ld32(c, M, b) == pic_vt && ram_ptr(bp) && (ld32(c, M, bp) || ld32(c, M, bp + 0xc));
+            s_tr.bmat[i] = 0;
+            for (int r = 0; r < s_tr.nx; r++) {
+                uint32_t a = s_tr.xkid[r][i], qhi, qlo;
+                tag_of(XR_TITLE_KID[r], &qhi, &qlo);
+                uint32_t ma = lights && ld32(c, M, a) == pic_vt && !(ld32(c, M, a + 0x10) == qhi && ld32(c, M, a + 0x14) == qlo)
+                                  ? ld32(c, M, a + s_tr.mat_off) : 0;
+                s_tr.xmat[r][i] = ram_ptr(ma) && ma != mb ? ma : 0;
+                if (s_tr.xmat[r][i]) s_tr.bmat[i] = mb;
+            }
         }
+        xr_icons_setup(c, M, m); /* before kid_anims: the trophy's material is left out of the swaps */
         kid_anims(c, M, ld32(c, M, m + SM_MODE) == 3);
         int nm = 0;
-        for (int i = 0; i < s_tr.kids; i++) nm += s_tr.kid_mat[0][i] != 0;
-        rt_log("menu: four rows (%d children, %d with own materials, bar material at +%x)", s_tr.kids, nm, (unsigned)s_tr.mat_off);
-        s_tr.picked = s_tr.decided = false;
+        for (int i = 0; i < s_tr.kids; i++) nm += s_tr.bmat[i] != 0;
+        rt_log("menu: %d rows (%d children, %d with own materials, bar material at +%x)", 3 + s_tr.nx, s_tr.kids, nm, (unsigned)s_tr.mat_off);
+        s_tr.picked = s_tr.decided = false, s_tr.row = 0;
         s_tr.cur = s_tr.prev = ld32(c, M, m + SM_MODE), s_tr.age = 1000;
         s_tr.on = true;
     } else {
+        xr_icons_off(c, M);
         for (int i = 0; i < 13; i++) {
             uint32_t p = ld32(c, M, m + ROW_PANES[i]);
             if (ram_ptr(p)) mst(c, M, p + 4, 2, s_tr.idx[i]), mst(c, M, p + 0xf8, 4, s_tr.anim[i]);
@@ -1328,26 +1495,27 @@ static void four_rows(Ctx *c, uint8_t *M, uint32_t m, bool on) {
         uint32_t pwv = ld32(c, M, m + SM_PW_VS);
         if (ram_ptr(pwv) && s_tr.pw_vs_idx) mst(c, M, pwv + 4, 2, s_tr.pw_vs_idx);
         for (int i = 0; i < s_tr.kids; i++) {
-            mst(c, M, s_tr.kid[1][i] + 0xf8, 4, s_tr.kid_anim[i]);
-            if (s_tr.kid_mat[1][i]) mst(c, M, s_tr.kid[1][i] + s_tr.mat_off, 4, s_tr.kid_mat[1][i]);
+            mst(c, M, s_tr.bkid[i] + 0xf8, 4, s_tr.kid_anim[i]);
+            if (s_tr.bmat[i]) mst(c, M, s_tr.bkid[i] + s_tr.mat_off, 4, s_tr.bmat[i]);
         }
         if (s_tr.mat_off) {
             mst(c, M, ld32(c, M, m + TR_SRC[TR_BAR]) + s_tr.mat_off, 4, s_tr.bar_mat[0]);
             mst(c, M, ld32(c, M, m + TR_GP[TR_BAR]) + s_tr.mat_off, 4, s_tr.bar_mat[2]);
+            mst(c, M, ld32(c, M, m + ROW_PANES[6]) + s_tr.mat_off, 4, s_tr.bar_mat[3]);
         }
-        for (int i = 0; i < TR_COUNT; i++) pane_show(c, M, s_tr.pane[i], false);
+        for (int r = 0; r < s_tr.nx; r++)
+            for (int i = 0; i < TR_COUNT; i++) pane_show(c, M, s_tr.pane[r][i], false);
         s_tr.on = s_tr.picked = s_tr.decided = false;
     }
 }
-/* after the game's frame: the picked look on row 4 when it is picked, else kept off it. Picked and
- * not yet decided the game is told Battle (P, its panes animate as picked); decided, Grand Prix
- * (the engine class panes, moved beside row 4). P's panes take the other row's animations (not
- * picked), the clones P's. */
+/* after the game's frame: the picked look on the picked extra row, else kept off both. Picked and not yet
+ * decided the game is told Battle (its panes animate as picked); a custom row decided, the decided row (Grand Prix,
+ * Versus or Time Trial, the engine class panes moved beside row 5). The row whose look moved takes a still row's
+ * animations (not picked), the clones its. */
 static void four_rows_look(Ctx *c, uint8_t *M, uint32_t m) {
     if (!s_tr.on) return;
-    /* row 4's A decides Battle (trick battles), not Grand Prix: decided keeps the picked look, the game's
-     * Battle animations on row 4 (the Grand Prix look moved the lit row up to Battle) */
-    bool pk = s_tr.picked, dec = false;
+    /* TRICKS' A decides Battle (trick battles): decided keeps the picked look, the game's Battle animations */
+    bool pk = s_tr.picked, dec = pk && s_tr.decided && s_tr.row != XR_TRICK;
     uint32_t mode = ld32(c, M, m + SM_MODE);
     if (mode != s_tr.cur) s_tr.prev = s_tr.cur, s_tr.cur = mode, s_tr.age = 0;
     else if (s_tr.age < 1000) s_tr.age++;
@@ -1355,14 +1523,16 @@ static void four_rows_look(Ctx *c, uint8_t *M, uint32_t m) {
     uint32_t left = s_tr.age < 90 ? s_tr.prev : mode;
     uint32_t row2 = s_three ? 2 : 1; /* Time Trial on the 1-player page, Versus on the 2-4 player one */
     int still = mode != 0 && left != 0 ? 0 : mode != row2 && left != row2 ? 5 : 9;
-    static const int GP_ROW[TR_COUNT] = {0, 1, 2, 3}; /* Grand Prix's places in ROW_PANES */
+    const int *drow = !dec ? NULL : s_tr.dmode == 0 ? GP_ROW : VS_ROW; /* decided: the row the game lights */
     for (int i = 0; i < TR_COUNT; i++) {
         if (i == TR_BAR) continue;
-        uint32_t bat = ld32(c, M, m + TR_SRC[i]), gp = ld32(c, M, m + TR_GP[i]);
-        uint32_t bat_a = s_tr.anim[TR_ROW[i]], gp_a = s_tr.anim[GP_ROW[i]], still_a = s_tr.anim[still + i];
-        mst(c, M, s_tr.pane[i] + 0xf8, 4, pk ? (dec ? gp_a : bat_a) : still_a);
+        uint32_t bat = ld32(c, M, m + TR_SRC[i]), gp = ld32(c, M, m + TR_GP[i]), vs = ld32(c, M, m + ROW_PANES[VS_ROW[i]]);
+        uint32_t bat_a = s_tr.anim[TR_ROW[i]], still_a = s_tr.anim[still + i];
+        for (int r = 0; r < s_tr.nx; r++)
+            mst(c, M, s_tr.pane[r][i] + 0xf8, 4, pk && r == s_tr.row ? (dec ? s_tr.anim[drow[i]] : bat_a) : still_a);
         mst(c, M, bat + 0xf8, 4, pk && !dec ? still_a : bat_a);
-        mst(c, M, gp + 0xf8, 4, dec ? still_a : gp_a);
+        mst(c, M, gp + 0xf8, 4, dec && drow == GP_ROW ? still_a : s_tr.anim[GP_ROW[i]]);
+        if (ram_ptr(vs)) mst(c, M, vs + 0xf8, 4, dec && drow == VS_ROW ? still_a : s_tr.anim[VS_ROW[i]]);
     }
     if (mode != 3 && left != 3) /* Battle not lit: the still copies take its frames */
         for (int i = 0; i < s_tr.kids; i++)
@@ -1371,30 +1541,39 @@ static void four_rows_look(Ctx *c, uint8_t *M, uint32_t m) {
     if (mode != 3 && left != 3)
         for (int i = 0; i < s_tr.kids; i++)
             if (s_tr.kid_tcp[i]) mst(c, M, s_tr.kid_tcp[i] + 8, 4, ld32(c, M, s_tr.kid_anim[i] + 8));
+    bool lit_any = pk && !dec;
     for (int i = 0; i < s_tr.kids; i++) {
-        bool lit = pk && !dec;
-        mst(c, M, s_tr.kid[0][i] + 0xf8, 4, lit ? s_tr.kid_anim[i] : s_tr.kid_tcp[i]);
-        mst(c, M, s_tr.kid[1][i] + 0xf8, 4, lit ? s_tr.kid_tcp[i] : s_tr.kid_anim[i]);
-        if (s_tr.kid_mat[0][i]) {
-            mst(c, M, s_tr.kid[0][i] + s_tr.mat_off, 4, s_tr.kid_mat[lit ? 1 : 0][i]);
-            mst(c, M, s_tr.kid[1][i] + s_tr.mat_off, 4, s_tr.kid_mat[lit ? 0 : 1][i]);
+        for (int r = 0; r < s_tr.nx; r++) {
+            bool lit = lit_any && r == s_tr.row, held = r != XR_TRICK && i >= XK_GROUP && i <= XK_ICON; /* the custom rows' icons: never Battle's swing */
+            mst(c, M, s_tr.xkid[r][i] + 0xf8, 4, lit && !held ? s_tr.kid_anim[i] : s_tr.kid_tcp[i]);
+            if (s_tr.xmat[r][i]) mst(c, M, s_tr.xkid[r][i] + s_tr.mat_off, 4, lit ? s_tr.bmat[i] : s_tr.xmat[r][i]);
+        }
+        mst(c, M, s_tr.bkid[i] + 0xf8, 4, lit_any ? s_tr.kid_tcp[i] : s_tr.kid_anim[i]);
+        if (s_tr.bmat[i]) {
+            uint32_t own = s_tr.xmat[s_tr.row][i]; /* Battle takes the lit row's unlit material */
+            mst(c, M, s_tr.bkid[i] + s_tr.mat_off, 4, lit_any && own ? own : s_tr.bmat[i]);
         }
     }
-    if (s_tr.mat_off) { /* bars share materials (lit or not by the game's colour animations): row 4 takes
-                         * the lit one when picked (its row an unlit one), else an unlit one */
-        uint32_t bar3 = ld32(c, M, m + TR_SRC[TR_BAR]), bar1 = ld32(c, M, m + TR_GP[TR_BAR]);
+    for (int r = XR_SINGLE; r < s_tr.nx; r++) xr_icon(c, M, r, lit_any && r == s_tr.row);
+    if (s_tr.mat_off) { /* bars share materials (lit or not by the game's colour animations): the picked row takes
+                         * the lit one (its row an unlit one), the others an unlit one */
+        uint32_t bar3 = ld32(c, M, m + TR_SRC[TR_BAR]), bar1 = ld32(c, M, m + TR_GP[TR_BAR]), bar2 = ld32(c, M, m + ROW_PANES[6]);
         const uint32_t *bm = s_tr.bar_mat;
-        uint32_t b6 = !pk ? (mode == 3 ? bm[3] : bm[0]) : dec ? bm[2] : bm[0];
+        uint32_t unlit = mode == 3 ? bm[3] : bm[0], lit = !dec ? bm[0] : s_tr.dmode == 0 ? bm[2] : bm[3];
+        for (int r = 0; r < s_tr.nx; r++) mst(c, M, s_tr.pane[r][TR_BAR] + s_tr.mat_off, 4, pk && r == s_tr.row ? lit : unlit);
         mst(c, M, bar3 + s_tr.mat_off, 4, pk && !dec ? bm[3] : bm[0]);
-        mst(c, M, bar1 + s_tr.mat_off, 4, dec ? bm[0] : bm[2]);
-        mst(c, M, s_tr.pane[TR_BAR] + s_tr.mat_off, 4, b6);
+        mst(c, M, bar1 + s_tr.mat_off, 4, dec && s_tr.dmode == 0 ? bm[0] : bm[2]);
+        if (ram_ptr(bar2)) mst(c, M, bar2 + s_tr.mat_off, 4, dec && s_tr.dmode != 0 ? bm[0] : bm[3]);
     }
     uint32_t pw = ld32(c, M, m + ROW_PANES[4]); /* N_Pw_gp2: the engine class, beside the decided row */
-    if (ram_ptr(pw)) mst(c, M, pw + 4, 2, dec ? BONE_TRICK_PW : BONE_SOLO + 4);
-    for (int i = 0; i < TR_COUNT; i++) pane_show(c, M, s_tr.pane[i], true);
-    if (dec) { /* the engine class is beside row 4: Grand Prix keeps its picture, row 4 has none */
-        pane_show(c, M, ld32(c, M, m + TR_GP[TR_PIC]), true);
-        pane_show(c, M, s_tr.pane[TR_PIC], false);
+    if (ram_ptr(pw)) mst(c, M, pw + 4, 2, dec && s_tr.dmode == 0 ? (s_tr.row == XR_CUP ? BONE_CU_PW : BONE_SR_PW) : BONE_SOLO + 4);
+    uint32_t pwv = ld32(c, M, m + SM_PW_VS);
+    if (!s_three && ram_ptr(pwv)) mst(c, M, pwv + 4, 2, BONE_VS_PW);
+    for (int r = 0; r < s_tr.nx; r++)
+        for (int i = 0; i < TR_COUNT; i++) pane_show(c, M, s_tr.pane[r][i], true);
+    if (dec && s_tr.dmode != 2) { /* the engine class is beside the custom row: the decided row keeps its picture, the custom row has none */
+        pane_show(c, M, ld32(c, M, m + (s_tr.dmode == 0 ? TR_GP[TR_PIC] : ROW_PANES[VS_ROW[TR_PIC]])), true);
+        pane_show(c, M, s_tr.pane[s_tr.row][TR_PIC], false);
     }
 }
 
@@ -1433,6 +1612,50 @@ static void as_two_rows(Ctx *c, uint8_t *M, uint32_t m, uint32_t fn) {
     mst(c, M, m + SM_KARTS, 4, 0), mst(c, M, m + SM_MODE, 4, mode), mst(c, M, m + SM_SAVING, 1, saving);
     for (int i = 0; i < 3; i++) mst(c, M, m + SM_TIMERS + 4 * i, 4, t[i]);
 }
+/* an extra row decided (on) or undecided: TRICKS starts/ends a trick battle; a custom row's plan holds only while
+ * the row is decided */
+static void xrow_decide(Ctx *c, uint8_t *M, bool on) {
+    if (s_tr.row == XR_TRICK) trick_comp_set(c, M, on);
+    else if (!on && g_ct_row) g_ct_row = 0, g_ct_mode = 0;
+    else if (on) g_ct_row = 1;
+}
+/* the mode page again: the custom plan ends (picked again with the row's A) */
+static void ct_row_end(void) {
+    if (g_ct_row) g_ct_row = 0, g_ct_mode = 0;
+}
+/* the picked extra row's A this frame: TRICKS passes it to the game (decides Battle); SINGLE RACE and CUSTOM CUP give
+ * the game an A on Grand Prix (*mode 0): a race against CPUs, a single race being a Grand Prix of one race. The course or the cup is picked over the course page (ctpick.c).
+ * Returns the buttons the game must not see this frame; *a: give it an A. */
+static uint32_t xrow_a(uint32_t press, bool solo, uint32_t *mode, bool *a) {
+    *a = false;
+    if (s_tr.row == XR_TRICK || s_tr.decided || !(press & MENU_A)) return 0;
+    if (g_lan_play) return 0xffffffffu; /* custom races are not played over LAN */
+    bool cup = s_tr.row == XR_CUP;
+    g_cp.kind = cup ? 2 : 1;
+    *mode = 0; /* both are a Grand Prix against CPUs: a single race is a one-race one (ctpick.c) */
+    (void)solo;
+    *a = true;
+    rt_log("menu: %s -> %s", cup ? "CUSTOM CUP" : "SINGLE RACE", *mode == 0 ? "Grand Prix" : *mode == 1 ? "Versus" : "Time Trial");
+    return 0;
+}
+/* up/down on a picked extra row, not decided: the next extra row, or off them (out: the mode the game is told,
+ * Battle above them, Grand Prix below) */
+static bool xrow_move(uint32_t rep, uint32_t *out) {
+    int nr = s_tr.row + (rep & MENU_UP ? -1 : 1);
+    if (nr < 0 || nr >= s_tr.nx) {
+        s_tr.picked = false;
+        *out = nr < 0 ? 3 : 0;
+        return true;
+    }
+    s_tr.row = nr, *out = 3;
+    return false;
+}
+static void tricks_cc(Ctx *c, uint8_t *M, uint32_t m) {
+    /* 150cc to start with (SceneMenu +0x2104: the engine class cursor, 0 50cc .. 3 mirror), the first
+     * time this session; after that the game keeps what the player picked (its init reads the race's) */
+    static bool cc_set;
+    if (!cc_set) cc_set = true, mst(c, M, m + 0x2104, 4, 2);
+}
 uint64_t i_mode_init__9SceneMenuFv(Ctx *c, uint8_t *M, ARGS) {
     UNUSED_ARGS;
     uint32_t m = (uint32_t)a0;
@@ -1449,68 +1672,67 @@ uint64_t i_mode_init__9SceneMenuFv(Ctx *c, uint8_t *M, ARGS) {
     ctx_set_gpr(c, 3, m); /* the call above left its own r3 */
     ctx_call_orig(c, g_native_addr[NAT_mode_init__9SceneMenuFv]);
     if (bat) mst(c, M, m + SM_MODE, 4, 3);
-    if (solo) {
-        three_rows(c, M, m, true);
-        s_tr.decided = false; /* the page starts undecided (a trick battle before: quit, or B from the character page) */
-        if (g_trick_comp) {
-            s_tr.picked = s_tr.on;
-            if (s_tr.picked) mst(c, M, m + SM_MODE, 4, 3);
-        }
-        four_rows_look(c, M, m);
-    } else {
+    bool page = solo || multi_menu(c, M, m);
+    if (solo) three_rows(c, M, m, true);
+    else {
         if (s_three && ram_ptr(m)) three_rows(c, M, m, false);
-        if (multi_menu(c, M, m)) { /* the 2-4 player page: row 4 as on the 1-player page, the page's own three rows */
-            four_rows(c, M, m, true);
-            s_tr.decided = false;
-            if (g_trick_comp) {
-                s_tr.picked = s_tr.on;
-                if (s_tr.picked) mst(c, M, m + SM_MODE, 4, 3);
-            }
-            four_rows_look(c, M, m);
-        } else if (s_tr.on && ram_ptr(m)) {
-            four_rows(c, M, m, false);
-        }
+        if (page) four_rows(c, M, m, true); /* the 2-4 player page: the extra rows as on the 1-player page, the page's own three rows */
+        else if (s_tr.on && ram_ptr(m)) four_rows(c, M, m, false);
+    }
+    if (page) {
+        /* the page starts undecided (a trick battle or a custom race before: quit, or B from the character page),
+         * the cursor on the row played */
+        s_tr.decided = false;
+        int ct_row = g_cp.kind == 2 ? XR_CUP : XR_SINGLE;
+        if (g_trick_comp && s_tr.on) s_tr.picked = true, s_tr.row = XR_TRICK;
+        else if (g_ct_row && s_tr.on && s_tr.nx > ct_row) s_tr.picked = true, s_tr.row = ct_row;
+        if (s_tr.picked) mst(c, M, m + SM_MODE, 4, 3);
+        four_rows_look(c, M, m);
     }
     trick_comp_set(c, M, false);
+    ct_row_end();
     return 0;
 }
-/* the 2-4 player page's frame: row 4 below Battle (the game is told Battle while it is picked, and its A
- * decides Battle: a trick battle), Grand Prix below row 4 */
+/* the 2-4 player page's frame: the extra rows below Battle (the game is told Battle while one is picked; TRICKS' A
+ * decides Battle: a trick battle; SINGLE RACE and CUSTOM CUP the row xrow_a says), Grand Prix below them */
 static uint64_t mode_multi(Ctx *c, uint8_t *M, uint32_t m) {
     uint32_t pad = ld32(c, M, MENU_PAD), m0 = ld32(c, M, m + SM_MODE);
     uint32_t press = ram_ptr(pad) ? ld32(c, M, pad + 0x1c) : 0, rep = ram_ptr(pad) ? ld32(c, M, pad + 0x30) : 0;
     bool decided = mld(c, M, m + SM_DECIDED, 1);
     if (s_tr.picked) {
-        if (s_tr.decided && !decided) s_tr.decided = false, trick_comp_set(c, M, false);
-        bool go = !s_tr.decided && (press & MENU_A);
-        uint32_t keep = MENU_UP | MENU_DOWN | (go || s_tr.decided ? 0 : MENU_A);
-        if (ram_ptr(pad)) mst(c, M, pad + 0x1c, 4, press & ~keep), mst(c, M, pad + 0x30, 4, rep & ~keep);
-        mst(c, M, m + SM_MODE, 4, 3);
+        if (s_tr.decided && !decided) s_tr.decided = false, xrow_decide(c, M, false);
+        bool cu = s_tr.row != XR_TRICK, inj;
+        uint32_t tmode = 3, hold = xrow_a(press, false, &tmode, &inj);
+        bool go = !s_tr.decided && !hold && (cu ? inj : (press & MENU_A) != 0);
+        uint32_t keep = hold ? 0xffffffffu : cu && s_tr.decided ? 0 : MENU_UP | MENU_DOWN | (go || s_tr.decided ? 0 : MENU_A);
+        if (ram_ptr(pad)) mst(c, M, pad + 0x1c, 4, (press | (inj ? MENU_A : 0)) & ~keep), mst(c, M, pad + 0x30, 4, rep & ~keep);
+        mst(c, M, m + SM_MODE, 4, !cu ? 3 : s_tr.decided ? s_tr.dmode : inj ? tmode : 3);
         ctx_set_gpr(c, 3, m);
         ctx_call_orig(c, g_native_addr[NAT_mode__9SceneMenuFv]);
         if (ram_ptr(pad)) mst(c, M, pad + 0x1c, 4, press), mst(c, M, pad + 0x30, 4, rep);
         if (go && mld(c, M, m + SM_DECIDED, 1)) {
             s_tr.decided = true;
-            trick_comp_set(c, M, true);
-            static bool cc_set;
-            if (!cc_set) cc_set = true, mst(c, M, m + 0x2104, 4, 2);
-            rt_log("menu: TRICKS (%u players)", (unsigned)ld32(c, M, m + SM_PLAYERS) + 1);
-        } else if (!s_tr.decided && !mld(c, M, m + SM_DECIDED, 1) && (rep & (MENU_UP | MENU_DOWN))) {
-            s_tr.picked = false;
-            mst(c, M, m + SM_MODE, 4, rep & MENU_UP ? 3 : 0);
+            if (cu) s_tr.dmode = tmode;
+            xrow_decide(c, M, true);
+            if (!cu) tricks_cc(c, M, m);
+            rt_log("menu: %s (%u players)", cu ? (s_tr.row == XR_CUP ? "CUSTOM CUP" : "SINGLE RACE") : "TRICKS", (unsigned)ld32(c, M, m + SM_PLAYERS) + 1);
+        } else if (!s_tr.decided && !hold && !mld(c, M, m + SM_DECIDED, 1) && (rep & (MENU_UP | MENU_DOWN))) {
+            uint32_t to;
+            xrow_move(rep, &to);
+            mst(c, M, m + SM_MODE, 4, to);
             menu_se(c, M, 0x20000);
-        }
+        } else if (!(cu && s_tr.decided)) mst(c, M, m + SM_MODE, 4, 3);
         four_rows_look(c, M, m);
         return 0;
     }
-    /* row 4 from Battle (down) or Grand Prix (up): the game doesn't see the move */
+    /* an extra row from Battle (down: the first) or Grand Prix (up: the last): the game doesn't see the move */
     bool to4 = !decided && !(press & MENU_A) && ram_ptr(pad) && ((m0 == 3 && (rep & MENU_DOWN)) || (m0 == 0 && (rep & MENU_UP)));
     if (to4) mst(c, M, pad + 0x1c, 4, press & ~(MENU_UP | MENU_DOWN)), mst(c, M, pad + 0x30, 4, rep & ~(MENU_UP | MENU_DOWN));
     ctx_set_gpr(c, 3, m);
     ctx_call_orig(c, g_native_addr[NAT_mode__9SceneMenuFv]);
     if (to4) {
         mst(c, M, pad + 0x1c, 4, press), mst(c, M, pad + 0x30, 4, rep);
-        s_tr.picked = true;
+        s_tr.picked = true, s_tr.row = m0 == 3 ? 0 : s_tr.nx - 1;
         mst(c, M, m + SM_MODE, 4, 3);
         menu_se(c, M, 0x20000);
     }
@@ -1527,32 +1749,35 @@ uint64_t i_mode__9SceneMenuFv(Ctx *c, uint8_t *M, ARGS) {
     uint32_t press = ram_ptr(pad) ? ld32(c, M, pad + 0x1c) : 0, rep = ram_ptr(pad) ? ld32(c, M, pad + 0x30) : 0;
     bool decided = solo && mld(c, M, m + SM_DECIDED, 1);
     if (solo && s_tr.on && s_tr.picked) {
-        /* row 4: the 1-player code sees Grand Prix with up/down (and A, until decided) held back; its A decides Battle */
-        if (s_tr.decided && !decided) { /* B on the engine class: back to row 4 */
+        /* an extra row: the 1-player code sees Grand Prix with up/down (and A, until decided) held back; TRICKS' A
+         * decides Battle, SINGLE RACE and CUSTOM CUP the row xrow_a says, whose engine class is then the game's */
+        if (s_tr.decided && !decided) { /* B on the engine class: back to the row */
             s_tr.decided = false;
-            trick_comp_set(c, M, false);
+            xrow_decide(c, M, false);
         }
-        bool go = !s_tr.decided && (press & MENU_A);
-        uint32_t keep = (go ? 0 : MENU_A) | MENU_UP | MENU_DOWN;
-        if (s_tr.decided) keep = MENU_UP | MENU_DOWN;
-        if (ram_ptr(pad)) mst(c, M, pad + 0x1c, 4, press & ~keep), mst(c, M, pad + 0x30, 4, rep & ~keep);
-        mst(c, M, m + SM_MODE, 4, go || s_tr.decided ? 3 : 0); /* A: decided as Battle; else the 1-player code sees Grand Prix */
+        bool cu = s_tr.row != XR_TRICK, inj;
+        uint32_t tmode = 0, hold = xrow_a(press, true, &tmode, &inj);
+        bool go = !s_tr.decided && !hold && (cu ? inj : (press & MENU_A) != 0);
+        /* SINGLE RACE as Time Trial: the initials page (a Time Trial's records; a custom race keeps none) is A'd through */
+        if (cu && s_tr.decided && s_tr.dmode == 2) inj = s_tr.pulse++ % 6 == 0;
+        uint32_t keep = hold ? 0xffffffffu : cu && s_tr.decided ? 0 : s_tr.decided ? MENU_UP | MENU_DOWN : (go ? 0 : MENU_A) | MENU_UP | MENU_DOWN;
+        if (ram_ptr(pad)) mst(c, M, pad + 0x1c, 4, (press | (inj ? MENU_A : 0)) & ~keep), mst(c, M, pad + 0x30, 4, rep & ~keep);
+        mst(c, M, m + SM_MODE, 4, cu ? (s_tr.decided ? s_tr.dmode : inj ? tmode : 0) : go || s_tr.decided ? 3 : 0);
+        ctx_set_gpr(c, 3, m);
         ctx_call_orig(c, g_native_addr[NAT_mode__9SceneMenuFv]);
         if (ram_ptr(pad)) mst(c, M, pad + 0x1c, 4, press), mst(c, M, pad + 0x30, 4, rep);
         uint32_t m1 = 3;
-        if (go && mld(c, M, m + SM_DECIDED, 1)) { /* A: the trick competition, a balloon battle on the trick arenas */
+        if (go && mld(c, M, m + SM_DECIDED, 1)) { /* TRICKS: the trick competition, a balloon battle on the trick arenas */
             s_tr.decided = true;
-            trick_comp_set(c, M, true);
-            /* 150cc to start with (SceneMenu +0x2104: the engine class cursor, 0 50cc .. 3 mirror), the first
-             * time this session; after that the game keeps what the player picked (its init reads the race's) */
-            static bool cc_set;
-            if (!cc_set) cc_set = true, mst(c, M, m + 0x2104, 4, 2);
-            rt_log("menu: TRICKS");
-        } else if (!s_tr.decided && (rep & (MENU_UP | MENU_DOWN))) {
-            s_tr.picked = false;
-            m1 = rep & MENU_UP ? 3 : 0;
+            if (cu) s_tr.dmode = tmode, s_tr.pulse = 1;
+            xrow_decide(c, M, true);
+            if (!cu) tricks_cc(c, M, m);
+            rt_log("menu: %s", cu ? (s_tr.row == XR_CUP ? "CUSTOM CUP" : "SINGLE RACE") : "TRICKS");
+        } else if (!s_tr.decided && !hold && (rep & (MENU_UP | MENU_DOWN))) {
+            xrow_move(rep, &m1);
             menu_se(c, M, 0x20000);
         }
+        if (cu && s_tr.decided && s_tr.picked) m1 = s_tr.dmode;
         mst(c, M, m + SM_MODE, 4, m1);
         as_two_rows(c, M, m, g_native_addr[NAT_mode__9SceneMenuFv]);
         four_rows_look(c, M, m);
@@ -1561,10 +1786,10 @@ uint64_t i_mode__9SceneMenuFv(Ctx *c, uint8_t *M, ARGS) {
     /* on Battle, not yet decided: the 1-player code sees Grand Prix (its A decides any mode the same) */
     bool as_gp = solo && m0 == 3 && !decided && !(press & MENU_A);
     /* the moves the 1-player code lacks (up from Grand Prix, down from Time Trial or Battle) are made
-     * here, the code not seeing them: it would start the wrong row's animations */
+     * here, the code not seeing them: it would start the wrong row's animations. 4 + r: extra row r */
     uint32_t to = 0xffffffffu;
     if (solo && !decided && !(press & MENU_A) && ram_ptr(pad)) {
-        if (m0 == 0 && (rep & MENU_UP)) to = s_tr.on ? 4 : 3;
+        if (m0 == 0 && (rep & MENU_UP)) to = s_tr.on ? 4 + (uint32_t)s_tr.nx - 1 : 3;
         else if (m0 == 2 && (rep & MENU_DOWN)) to = 3;
         else if (m0 == 3 && (rep & MENU_DOWN)) to = s_tr.on ? 4 : 0;
     }
@@ -1576,8 +1801,8 @@ uint64_t i_mode__9SceneMenuFv(Ctx *c, uint8_t *M, ARGS) {
     uint32_t m1 = ld32(c, M, m + SM_MODE); /* the 1-player code goes 0 <-> 2 */
     if (to != 0xffffffffu) {
         menu_se(c, M, 0x20000);
-        if (to == 4) s_tr.picked = true; /* row 4: the game sees Battle */
-        m1 = to == 4 ? 3 : to;
+        if (to >= 4) s_tr.picked = true, s_tr.row = (int)(to - 4); /* an extra row: the game sees Battle */
+        m1 = to >= 4 ? 3 : to;
     } else if (as_gp) m1 = m1 == 2 ? 2 : 3; /* up from Battle: Time Trial */
     mst(c, M, m + SM_MODE, 4, m1);
     as_two_rows(c, M, m, g_native_addr[NAT_mode__9SceneMenuFv]);

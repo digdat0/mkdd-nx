@@ -139,6 +139,7 @@ void menu_char_hint(int w, int h);
 void menu_trick_guide(int w, int h);
 /* the trick track picker over a trick battle's stage page (runtime/trick.c g_tp_page) */
 void menu_trick_pick(int w, int h);
+void menu_ct_pick(int w, int h); /* CUSTOM's pages (runtime/ctpick.c) over the game's */
 /* What the start-up found: the mods usable in mods/ (bit n - 1 for MODS[n - 1]) and the one this
  * session plays (0: none). */
 void menu_set_mods(unsigned found, unsigned running);

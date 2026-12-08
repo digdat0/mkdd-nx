@@ -645,8 +645,10 @@ def bbox_add(bb, p):
     return bb
 
 
-def build(model, skel, wii_tex, notes, what):
-    """model (MDL0) on skel -> Built; notes get what was changed or left out"""
+def build(model, skel, wii_tex, notes, what, flat=False):
+    """model (MDL0) on skel -> Built; notes get what was changed or left out. flat (tools/wiitrack.py): every
+    vertex on joint 0 in world space (its bone's transform applied): J3D culls a joint by its own bounding box
+    and only joint 0 gets one (a course's parts on other bones vanished)"""
     out = Built()
     wii = {j.name: j for j in model.bones}
     names = skel.names
@@ -692,7 +694,7 @@ def build(model, skel, wii_tex, notes, what):
         if k is not j:
             fix = mul(inverse(k.world), j.world)
             notes.append(("info", f"{what}: joint {j.name} (not in Double Dash's skeleton) joined to {names[ji]}"))
-        joint_of[mid] = (ji, fix)
+        joint_of[mid] = (0, j.world) if flat else (ji, fix)
     # weighted matrices (NodeMix): their vertices sit in the bind pose. Each one -> (the matrix that puts
     # them in the new model's rest pose: frame x sum of weight x bone world x bone inverse bind, its
     # joints and weights on the new skeleton: a joint not in it gives its weight to the one it was joined to)
@@ -816,7 +818,8 @@ def build(model, skel, wii_tex, notes, what):
                             dl.append(30 + v.get(PNMTX, 0))  # TEX1MTXIDX: the texture matrix of the same slot
                     dl += struct.pack(">H", add(out.pos, pos_ix, (ob.arrays[POS], v[POS], mid if fix else -1), p))
                     if has_n:
-                        n = model.nrm[ob.arrays[NRM]][v[NRM]]
+                        na = model.nrm[ob.arrays[NRM]]
+                        n = na[v[NRM]] if v[NRM] < len(na) else (0.0, 1.0, 0.0)  # (an index past the array: some tracks)
                         if fix:
                             n = direction(fix, n)
                         dl += struct.pack(">H", add(out.nrm, nrm_ix, (ob.arrays[NRM], v[NRM], mid if fix else -1), n))
@@ -1262,8 +1265,9 @@ def w_mat3(m):
         put(0x08, [idx(5, b"\xff\xff\xff\xff")] * 2)
         vc, va = mat.get("vclr", (False, False))  # colour 0 / alpha 0 from the vertex colours (material source 1)
         chans = [CHANS[0][:1] + (1,) + CHANS[0][2:] if vc else CHANS[0], CHANS[1][:1] + (1,) + CHANS[1][2:] if va else CHANS[1]] + CHANS[2:]
+        chans = mat.get("chans", chans)  # (tools/wiitrack.py: unlit track materials)
         put(0x0C, [idx(7, bytes(c) + b"\xff\xff") for c in chans])
-        put(0x14, [idx(8, b"\x32\x32\x32\x32"), idx(8, bytes(4))])
+        put(0x14, [idx(8, mat.get("matclr", b"\x32\x32\x32\x32")), idx(8, bytes(4))])
         put(0x28, [idx(11, bytes(g) + b"\xff") for g in mat["texgens"]])
         put(0x48, [idx(13, texmtx_entry(k == 1)) for k in range(len(mat["texgens"]))])
         put(0x84, [idx(15, struct.pack(">H", t)) for t in mat["tex"]])
@@ -1847,30 +1851,36 @@ def shrink_texture(t, w, h):
     return n
 
 
-def shrink_textures(drv, notes):
-    """drv -> its BMD. One over LARGE_BYTES gets its largest textures halved until it fits, when textures are what
-    makes it large: a model large by its geometry would only lose detail and stay large, so it stays as it is."""
+def shrink_textures(drv, notes, limit=None, what="driver model", smallest=SMALLEST_TEX, partial=False):
+    """drv -> its BMD. One over limit (LARGE_BYTES) gets its largest textures halved until it fits, when textures are what
+    makes it large: a model large by its geometry would only lose detail and stay large, so it stays as it is
+    (partial: shrunk as far as smallest allows anyway; tools/wiitrack.py, where every byte counts)."""
+    limit = limit or LARGE_BYTES
     data = write_bmd(drv)
-    if len(data) <= LARGE_BYTES:
+    if len(data) <= limit:
         return data
     tex = {e[0]: e[1] for e in drv.tex}
-    room = LARGE_BYTES - (len(data) - sum(len(t.data) for t in tex.values()))
+    room = limit - (len(data) - sum(len(t.data) for t in tex.values()))
     # planned sizes: (w, h, bytes), a texture's first halving dropping its mips and any format but CMPR's
     plan = {k: (t.w, t.h, len(t.data)) for k, t in tex.items()}
     while sum(p[2] for p in plan.values()) > room:
-        can = [k for k, p in plan.items() if max(p[0], p[1]) > SMALLEST_TEX]
+        can = [k for k, p in plan.items() if max(p[0], p[1]) > smallest]
         if not can:
+            if partial:
+                break
             return data
         k = max(can, key=lambda k: plan[k][2])
         w, h = max(1, plan[k][0] // 2), max(1, plan[k][1] // 2)
         plan[k] = (w, h, tex_size(14 if tex[k].fmt == 14 else 6, w, h))
     done = {k: shrink_texture(t, plan[k][0], plan[k][1]) for k, t in tex.items() if plan[k][:2] != (t.w, t.h)}
+    if not done:
+        return data
     drv.tex = [(e[0], done.get(e[0], e[1])) + tuple(e[2:]) for e in drv.tex]
     new = write_bmd(drv)
     biggest = max(done, key=lambda k: len(tex[k].data))
     notes.append(("info", f"textures made smaller to fit: {len(done)} of them, the largest "
                           f"{tex[biggest].w}x{tex[biggest].h} to {done[biggest].w}x{done[biggest].h} "
-                          f"(driver model {len(data) / (1 << 20):.1f} MB to {len(new) / (1 << 20):.1f} MB)"))
+                          f"({what} {len(data) / (1 << 20):.1f} MB to {len(new) / (1 << 20):.1f} MB)"))
     return new
 
 

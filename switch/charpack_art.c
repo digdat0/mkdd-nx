@@ -171,7 +171,7 @@ static size_t s_bmd_size[CP_VARIANTS];
 static bool s_bmd_tried[CP_VARIANTS];
 
 /* A BTI at h decoded to RGBA (malloc'd), w x h out. */
-static uint8_t *decode_bti(const uint8_t *h, size_t avail, int *w, int *ht) {
+uint8_t *decode_bti(const uint8_t *h, size_t avail, int *w, int *ht) {
     if (avail < 0x20) return NULL;
     GxTexture t = {0};
     t.fmt = h[0], t.width = be16(h + 2), t.height = be16(h + 4);

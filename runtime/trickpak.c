@@ -31,7 +31,7 @@ static uint32_t le32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | 
 static uint32_t be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
 
 /* a disc file, Yaz0-decompressed; NULL when missing or damaged */
-static uint8_t *disc_file(const char *path, uint32_t *size) {
+uint8_t *disc_file(const char *path, uint32_t *size) {
     uint64_t off;
     uint32_t n;
     if (!disc_find(path, &off, &n) || n < 16 || n > (64u << 20)) return NULL;
@@ -91,7 +91,7 @@ static bool same_file(const char *path, uint32_t size, uint32_t crc) {
 #define TT_CANVAS 640
 
 /* a file anywhere in an uncompressed RARC in memory, by name (case-insensitive); NULL if not there */
-static const uint8_t *rarc_get(const uint8_t *d, uint32_t n, const char *name, uint32_t *size) {
+const uint8_t *rarc_get(const uint8_t *d, uint32_t n, const char *name, uint32_t *size) {
     if (n < 0x40 || memcmp(d, "RARC", 4)) return NULL;
     uint32_t data = 0x20 + be32(d + 0x0C), ne = be32(d + 0x28), eo = 0x20 + be32(d + 0x2C), ss = be32(d + 0x30),
              so = 0x20 + be32(d + 0x34);
@@ -222,19 +222,21 @@ static bool trick_title(const char *word, uint8_t *tex) {
     return true;
 }
 
-/* menu.arc as rebuilt: its two blank titles lettered; true when both were */
+/* menu.arc as rebuilt: its blank titles lettered (TRICK STYLE twice, SINGLE RACE and CUSTOM CUP for the mode page's
+ * fifth and sixth rows: an older menu.arc lacks them); true when the TRICK STYLE ones were */
 static bool menu_titles(uint8_t *arc, uint32_t n) {
-    static uint8_t tex[TT_W * TT_H];
+    static uint8_t tex[TT_W * TT_H], tex_cu[TT_W * TT_H], tex_cp[TT_W * TT_H];
     static int have; /* 0 not yet, 1 lettered, -1 the disc's letters can't be read */
-    if (!have) have = trick_title("TRICK STYLE", tex) ? 1 : -1;
-    if (have < 0) { rt_log("trickpak: MarioFont not found on the disc: the TRICK STYLE title stays blank"); return false; }
-    static const char *const FILES[2] = {"entry_trick.bti", "mozi_trickbattle.bti"};
+    if (!have) have = trick_title("TRICK STYLE", tex) && trick_title("SINGLE RACE", tex_cu) && trick_title("CUSTOM CUP", tex_cp) ? 1 : -1;
+    if (have < 0) { rt_log("trickpak: MarioFont not found on the disc: the TRICK STYLE and custom titles stay blank"); return false; }
+    static const char *const FILES[4] = {"entry_trick.bti", "mozi_trickbattle.bti", "entry_custom.bti", "entry_cup.bti"};
+    const uint8_t *const TEX[4] = {tex, tex, tex_cu, tex_cp};
     int done = 0;
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < 4; i++) {
         uint32_t fn;
         uint8_t *b = (uint8_t *)rarc_get(arc, n, FILES[i], &fn), *t = b ? ia4_texels(b, fn, TT_W, TT_H) : NULL;
-        if (t) memcpy(t, tex, sizeof tex), done++;
-        else rt_log("trickpak: menu.arc has no %ux%u IA4 %s", TT_W, TT_H, FILES[i]);
+        if (t) memcpy(t, TEX[i], sizeof tex), done += i < 2;
+        else if (i < 2) rt_log("trickpak: menu.arc has no %ux%u IA4 %s", TT_W, TT_H, FILES[i]);
     }
     return done == 2;
 }

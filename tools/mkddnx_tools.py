@@ -9,6 +9,7 @@ state while the others are shown:
     Wii Characters tools/wiichar.py              a Mario Kart Wii driver (.szs) -> a character folder
     Wii Karts     tools/wiikart.py               a Mario Kart Wii kart (.szs) -> an extra kart folder
     Wii Batch     tools/wiibatch.py              many Mario Kart Wii drivers and karts at once
+    Wii Tracks    tools/wiitracks.py             Mario Kart Wii custom tracks (+ lap music) -> mods/tracks folders
     Battle Routes tools/route_editor.py          the routes the computer karts drive in battles
     Coins         tools/coin_editor.py           the coins on each race course
     Languages     tools/langpack.py              a PAL disc's French, German, Italian, Spanish, a Japanese disc's Japanese -> mods/lang
@@ -50,6 +51,9 @@ TOOLS = [
     ("Batch WiiMK (beta)", "Wii Batch", "Convert many Mario Kart Wii drivers and karts (.szs files or folders of mods) at "
      "once: a list like the Characters page's, with a preview of each, written as characters and extra karts.",
      "Wii-Characters", "wiibatch", ""),
+    ("Convert WiiMK Tracks (beta)", "Wii Tracks", "Convert Mario Kart Wii custom tracks (course .szs files or a track pack's "
+     "folder) into custom tracks with their lap music: a list with a map preview of each, written as tracks/ folders.",
+     "", "wiitracks", ""),
     ("Battle Routes", "Battle Routes", "Edit the routes the computer karts drive in single player battles, on the game's "
      "arena maps.", "Route-Editor", "routes", ""),
     ("Coins", "Coins", "Place the coins on each race course (GAME > COINS), on the game's course maps, or start from the "
@@ -58,6 +62,11 @@ TOOLS = [
      "image, or the Japanese ones from your Japanese disc image, to play in those languages (MODS > LANGUAGE).",
      "Languages", "langs", ""),
 ]
+# Build NRO: local only (tools/nrobuild.py is kept out of git); the tab shows only where that file is there.
+import importlib.util  # noqa: E402
+if importlib.util.find_spec("nrobuild"):
+    TOOLS.append(("Build NRO", "Build NRO", "Build MKDD-NX.nro from a disc image: checks the build's tools, runs "
+                  "build_from_iso.py and puts the SD card files in a folder.", "", "nrobuild", ""))
 HOME_ICON = ""
 
 
@@ -75,12 +84,18 @@ def make_tool(kind, frame):
     if kind == "wiibatch":
         import wiibatch
         return wiibatch.gui(frame)
+    if kind == "wiitracks":
+        import wiitracks
+        return wiitracks.gui(frame)
     if kind == "langs":
         import langpack
         return langpack.gui(frame)
     if kind == "hdtex":
         import hdtex_gui
         return hdtex_gui.App(frame)
+    if kind == "nrobuild":
+        import nrobuild
+        return nrobuild.gui(frame)
     if kind == "coins":
         import coin_editor
         return coin_editor.open_editor(frame)
@@ -229,7 +244,7 @@ class Tools:
             btns = tk.Frame(card, background=bg)
             btns.grid(row=0, column=2, rowspan=2, sticky="ne", padx=(0, int(12 * k)), pady=int(12 * k))
             ttk.Button(btns, text="Open", style="Accent.TButton", command=lambda kd=kind: self.select(kd)).pack(fill="x")
-            if not page:  # (no wiki page)
+            if not page:  # (no wiki page: Build NRO)
                 continue
             link = tk.Label(btns, text="How to use", background=bg, foreground=ui_theme.LINK, cursor="hand2",
                             font=(ui_theme.FONT, 9, "underline"))
@@ -295,9 +310,9 @@ class Tools:
 
 
 def main():
-    if len(sys.argv) >= 3 and sys.argv[1] == "--run-py":  # (a script run by the frozen app)
+    if len(sys.argv) >= 3 and sys.argv[1] == "--run-py":  # (Build NRO: the source's build_from_iso.py, gen_c.py)
         import runpy
-        if sys.stdout is None:  # the windowed .exe: the pipe its caller reads
+        if sys.stdout is None:  # the windowed .exe: the pipe Build NRO reads
             try:
                 sys.stdout = sys.stderr = open(1, "w", buffering=1, encoding="utf-8", errors="replace", closefd=False)
             except OSError:

@@ -323,6 +323,7 @@ void padrec_frame(PadStatus *p0, uint32_t scene, bool race, uint32_t r13) {
         } else rt_log("padplay: anchor %x at frame %u: not in the file from here (kept going)", key, s_frame);
         s_phave = false;
     }
+    bool drive = s_done; /* the route drives on recorded race lines (and after the file), not on plain lines (after a race: menus) */
     if (!s_done) {
         if (!s_left && s_pos < s_nrec) s_left = s_rec[s_pos].n;
         if (s_pos >= s_nrec) {
@@ -334,7 +335,7 @@ void padrec_frame(PadStatus *p0, uint32_t scene, bool race, uint32_t r13) {
         } else {
             if (s_rec[s_pos].hasp && kpos) follow(kx, kz);
             const PrRec *r = &s_rec[s_pos];
-            in = r->in;
+            in = r->in, drive = r->hasp;
             if (r->hasp && kpos && s_phave) {
                 /* steer toward the recorded line PR_LOOK entries on: the angle between the kart's motion
                  * (its facing when slow: stopped against something) and the way there */
@@ -353,7 +354,7 @@ void padrec_frame(PadStatus *p0, uint32_t scene, bool race, uint32_t r13) {
             else if (--s_left == 0) s_pos++;
         }
     }
-    if (kpos && s_phave) route_drive(&in, kx, kz, kx - s_px, kz - s_pz, kfx, kfz);
+    if (kpos && s_phave && drive) route_drive(&in, kx, kz, kx - s_px, kz - s_pz, kfx, kfz);
     if (kpos) s_px = kx, s_pz = kz, s_phave = true;
     p0->button = in.button;
     p0->stick_x = in.sx, p0->stick_y = in.sy, p0->substick_x = in.cx, p0->substick_y = in.cy;

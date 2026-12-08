@@ -158,6 +158,35 @@ void machine_watch_code(void) {
     }
 }
 
+/* LAN MODE character / kart selection (AdolescentSeagull's LAN Character/Kart Selection v1.0, made
+ * static by tools/lansel.py into lansel_patch.h): the C is generated from the clean main.dol with
+ * these words and one more text section (the patch's code, at LANSEL_SECTION_ADDR), so they are
+ * applied to the disc's DOL in memory, header included, before its SHA-1 is checked. */
+#include "lansel_patch.h"
+static uint8_t *lansel_apply(uint8_t *dol, uint32_t *dol_size, uint32_t off[18], uint32_t addr[18], uint32_t size[18]) {
+    for (size_t w = 0; w < sizeof LANSEL_WORDS / sizeof *LANSEL_WORDS; w++) {
+        int i = 0;
+        while (i < 18 && !(size[i] && LANSEL_WORDS[w].addr - addr[i] < size[i])) i++;
+        if (i == 18) return dol; /* cannot happen with the clean DOL: the SHA-1 check then fails */
+        uint8_t *p = dol + off[i] + (LANSEL_WORDS[w].addr - addr[i]);
+        uint32_t v = LANSEL_WORDS[w].word;
+        p[0] = (uint8_t)(v >> 24), p[1] = (uint8_t)(v >> 16), p[2] = (uint8_t)(v >> 8), p[3] = (uint8_t)v;
+    }
+    uint32_t fo = (*dol_size + 31) & ~31u, n = (uint32_t)sizeof LANSEL_SECTION;
+    uint8_t *d = realloc(dol, fo + n);
+    if (!d) return dol;
+    memset(d + *dol_size, 0, fo - *dol_size);
+    memcpy(d + fo, LANSEL_SECTION, n);
+    off[2] = fo, addr[2] = LANSEL_SECTION_ADDR, size[2] = n; /* text section 2: unused in the clean DOL */
+    const uint32_t hv[3] = {fo, LANSEL_SECTION_ADDR, n};
+    for (int k = 0; k < 3; k++) {
+        uint8_t *p = d + (k == 0 ? 0x08 : k == 1 ? 0x50 : 0x98);
+        p[0] = (uint8_t)(hv[k] >> 24), p[1] = (uint8_t)(hv[k] >> 16), p[2] = (uint8_t)(hv[k] >> 8), p[3] = (uint8_t)hv[k];
+    }
+    *dol_size = fo + n;
+    return d;
+}
+
 /* Load the game's code and data from main.dol on the disc (it is not part of the build): find it
  * through the disc header, check it is the exact main.dol the code was generated from, and copy
  * every section the generator listed to its address. */
@@ -181,9 +210,22 @@ static bool load_dol(const char *disc_path, char *err, size_t errlen) {
     disc_read(dol_off, dol, dol_size);
     char sha[41];
     sha1_hex(dol, dol_size, sha);
-    snprintf(g_dol_sha1, sizeof g_dol_sha1, "%s", sha);
     /* a mod (disc_overlay) brings its own main.dol: the one its code was generated from */
     const char *mod = disc_overlay_name();
+    if (!mod && !strcmp(sha, LANSEL_STOCK_SHA1) && !strcmp(DOL_SHA1, LANSEL_PATCHED_SHA1)) { /* C generated with it */
+        dol = lansel_apply(dol, &dol_size, off, addr, size);
+        sha1_hex(dol, dol_size, sha);
+        rt_log("boot: LAN character / kart selection applied to main.dol (section at %#x, %u bytes)",
+               LANSEL_SECTION_ADDR, (unsigned)sizeof LANSEL_SECTION);
+    }
+    /* the running DOL's (the LAN tunnel's fingerprint: builds without the selection never pair with this one) */
+    snprintf(g_dol_sha1, sizeof g_dol_sha1, "%s", sha);
+    if (!mod && !strcmp(sha, LANSEL_IPS_SHA1)) {
+        free(dol);
+        snprintf(err, errlen, "%s: main.dol has the LAN Character/Kart Selection IPS patch applied. MKDD-NX has "
+                 "that selection built in: use a clean dump of the disc", disc_path);
+        return false;
+    }
     if (mod) {
         unsigned n = 0;
         while (n < MOD_COUNT && strcmp(sha, MODS[n].dol_sha1) != 0) n++;
@@ -209,7 +251,7 @@ static bool load_dol(const char *disc_path, char *err, size_t errlen) {
         free(dol);
         rt_log("boot: main.dol SHA-1 %s, expected %s", sha, DOL_SHA1);
         snprintf(err, errlen, "%s: main.dol is not the supported version (USA GM4E01, SHA-1 %.8s, found %.8s). "
-                 "Use a clean dump of the disc", disc_path, DOL_SHA1, sha);
+                 "Use a clean dump of the disc", disc_path, LANSEL_STOCK_SHA1, sha);
         return false;
     }
     for (unsigned s = 0; s < SECTION_COUNT; s++) {

@@ -64,6 +64,12 @@ extern uint32_t g_language;
 void disc_overlay_set_streams(const char *dir);
 unsigned disc_overlay_stream_count(void); /* how many it took */
 bool disc_overlay_active(void); /* a mod is played (not only a language) */
+/* switchable files (custom tracks): DYN_FILES windows at the overlay's end, each read from an SD file chosen at run time */
+#define DYN_FILES 10 /* 0 course, 1 its 3-4 player copy, 2-7 course name per language, 8 lap music, 9 final lap music */
+#define DYN_SIZE(k) ((k) < 2 ? (32u << 20) : (k) < 8 ? (1u << 20) : (128u << 20))
+void disc_overlay_set_dyn(bool on); /* before disc_overlay: add the windows */
+bool disc_overlay_dyn(void);        /* they are there */
+bool disc_dyn_set(int k, const char *path, uint32_t *voff, uint32_t *size);
 const char *disc_overlay_name(void); /* the mod folder's name, NULL without one */
 /* Replace n bytes at disc offset off in every later read (front-end layout fixes; at most 1024 bytes). */
 void disc_patch(uint64_t off, const void *bytes, size_t n);
@@ -166,6 +172,10 @@ typedef struct {
     uint8_t trigger_l, trigger_r, analog_a, analog_b;
     bool connected;
 } PadStatus;
+void pad_none(PadStatus p[4]);                                     /* trick.c: every pad's buttons and sticks cleared */
+uint16_t pad_press(const PadStatus p[4], uint16_t was[4], uint16_t *held_out); /* trick.c: newly pressed on any pad (sticks as directions) */
+uint8_t *disc_file(const char *path, uint32_t *size);                 /* trickpak.c: a disc file, Yaz0-decompressed (malloc'd) */
+const uint8_t *rarc_get(const uint8_t *d, uint32_t n, const char *name, uint32_t *size); /* trickpak.c: a file in a RARC by name */
 void pad_set(int port, const PadStatus *s);
 void pad_get_all(PadStatus out[4]);
 /* padrec.c: MKDD_PADREC / MKDD_PADPLAY test recording and replay of player 1, per PADRead */
@@ -424,6 +434,7 @@ extern const char *const TRICK_TRACK_NAME[TRICK_TRACKS];
 extern volatile uint32_t g_tp_page, g_tp_mode, g_tp_cup, g_tp_track, g_tp_t, g_trick_cup, g_trick_round, g_trick_pick, g_tp_confirm, g_tp_csel, g_tp_place;
 void trick_pick(Ctx *c, uint8_t *M, int k);
 void trick_pick_pad(Ctx *c, uint8_t *M, PadStatus p[4]); /* trick.c: the picker's buttons and the cup's way between rounds, from PADRead */
+void ct_pick_pad(Ctx *c, uint8_t *M, PadStatus p[4]); /* ctpick.c: CUSTOM's pages (over the mode page and the course page) */
 
 #define TRICK_COMP_FRAMES 7200 /* 2 minutes */
 #define SPECIAL_ANY 0xFF

@@ -737,6 +737,7 @@ bool rt_hle(Ctx *c, uint32_t addr) {
         padrec_frame(&p[0], (uint32_t)m_read_be(W_SCENE, 4), g_race_phase != 0, (uint32_t)ctx_gpr(c, 13)); /* tests: MKDD_PADREC / MKDD_PADPLAY */
         trick_guide_pad(c, c->ram, p);
         trick_pick_pad(c, c->ram, p); /* the trick track picker over the stage page, a cup on to its next round (trick.c) */
+        ct_pick_pad(c, c->ram, p); /* CUSTOM's pages: single course or cup, the courses, the cups (ctpick.c) */
         trick_battle_pad(c, c->ram, &p[0].button); /* a trick battle: its type page and the pause's CHANGE BATTLE passed by, no balloons, the TRICK STYLE banner, the results' buttons (battle.c) */
         for (uint32_t i = 0; i < 4; i++) {
             uint32_t o = dst + 12 * i;

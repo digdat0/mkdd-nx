@@ -11,6 +11,7 @@
 #include <strings.h>
 #include "rt.h"
 #include "charpack.h"
+#include "customtrack.h"
 #include "coins.h"
 #include "plat.h"
 #include "gx.h"
@@ -213,7 +214,7 @@ uint64_t i_drawCourse__6Race2DFv(Ctx *c, uint8_t *M, ARGS) {
      * course ID by its constructor) and orientation (+0x1120), as getMapPos reads them */
     float box[4];
     int orient;
-    if (ram_ptr((uint32_t)a0) && route_map(box, &orient)) stfn(c, M, (uint32_t)a0 + 0x1110, box, 4), mst(c, M, (uint32_t)a0 + 0x1120, 4, (uint32_t)orient);
+    if (ram_ptr((uint32_t)a0) && (ct_map(box, &orient) || route_map(box, &orient))) stfn(c, M, (uint32_t)a0 + 0x1110, box, 4), mst(c, M, (uint32_t)a0 + 0x1120, 4, (uint32_t)orient);
     race_hud_call(c, M, 0x801483B4u, (uint32_t)a0, 2); /* map, its kart icons and the top-4 rank column */
     return 0;
 }

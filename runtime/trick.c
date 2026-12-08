@@ -67,7 +67,7 @@ static const char *const TRICK_LANGS[] = {"English", "French", "German", "Italia
 #define TRICK_NCRS (2 + TRICK_NLANG) /* the slot's file, its L copy, its name per language */
 static struct { bool on; int pick; uint32_t entry[TRICK_NCRS], off[TRICK_NCRS], size[TRICK_NCRS]; } s_tf = {.pick = -1};
 /* the game's file table entry of path ("Course/Trick/T01.arc"), 0 if none */
-static uint32_t guest_fst_find(Ctx *c, uint8_t *M, const char *path) {
+uint32_t guest_fst_find(Ctx *c, uint8_t *M, const char *path) { /* customtrack.c too */
     uint32_t fst = ld32(c, M, 0x80000038u);
     if (!ram_ptr(fst)) return 0;
     uint32_t n = ld32(c, M, fst + 8), names = fst + n * 12;
@@ -491,11 +491,11 @@ static uint16_t pad_dirs(const PadStatus *p) {
     return (uint16_t)(p->button | (p->stick_x > 50 ? PAD_RIGHT : p->stick_x < -50 ? PAD_LEFT : 0) |
                       (p->stick_y > 50 ? PAD_UP : p->stick_y < -50 ? PAD_DOWN : 0));
 }
-static void pad_none(PadStatus p[4]) {
+void pad_none(PadStatus p[4]) {
     for (int i = 0; i < 4; i++) p[i].button = 0, p[i].stick_x = p[i].stick_y = p[i].substick_x = p[i].substick_y = 0, p[i].trigger_l = p[i].trigger_r = 0;
 }
 /* the buttons newly pressed on any connected pad (was: last frame's, kept by the caller) */
-static uint16_t pad_press(const PadStatus p[4], uint16_t was[4], uint16_t *held_out) {
+uint16_t pad_press(const PadStatus p[4], uint16_t was[4], uint16_t *held_out) {
     uint16_t press = 0, held = 0;
     for (int i = 0; i < 4; i++) {
         if (!p[i].connected) { was[i] = 0; continue; }
