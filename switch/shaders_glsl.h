@@ -3,6 +3,22 @@
  * row 0 is the top of every target. */
 #pragma once
 
+/* Projected texture coordinates (q != 1: STQ texgens, e.g. the characters' and Lakitu's cloud's
+ * environment maps), shared by TEV_FS and switch/tev_gen.c. pq: the per-pixel divide (q = 0 left
+ * as it is). sproj: sampled as Dolphin does: the coordinate in fixed point (1/128 texel, truncated,
+ * saturated to 32 bits), then read at the top level with no anisotropic filtering. Where q crosses
+ * zero (the underside of Lakitu's cloud) the coordinate races across the texture from one pixel to
+ * the next, and anisotropic filtering averaged that streak into a light line that Dolphin does not
+ * draw. Ordinary coordinates (q = 1) are sampled as before. */
+#define PQ_GLSL \
+    "vec2 pq(vec2 uv, float q) { return q != 0.0 ? uv / q : uv; }\n" \
+    "vec4 sproj(sampler2D s, vec2 uv, float q) {\n" \
+    "    if (q == 1.0) return texture(s, uv);\n" \
+    "    vec2 d = vec2(textureSize(s, 0)) * 128.0;\n" \
+    "    vec2 f = clamp(trunc(uv * d), vec2(-2147483648.0), vec2(2147483520.0));\n" \
+    "    return textureLod(s, f / d, 0.0);\n" \
+    "}\n"
+
 /* Fallback if the XF vertex shader does not compile: vertices transformed on the CPU only. */
 __attribute__((unused)) static const char *PRE_VS =
     "#version 320 es\n"
@@ -15,9 +31,11 @@ __attribute__((unused)) static const char *PRE_VS =
     "layout(location=6) in vec4 a_uv67;\n"
     "layout(location=0) out vec4 v_c0; layout(location=1) out vec4 v_c1; layout(location=2) out vec4 v_uv01;"
     "layout(location=3) out vec4 v_uv23; layout(location=4) out vec4 v_uv45; layout(location=5) out vec4 v_uv67;\n"
+    "layout(location=6) out vec4 v_q0123; layout(location=7) out vec4 v_q4567;\n"
     "void main() {\n"
     "    gl_Position = a_pos;\n"
     "    v_c0 = a_c0; v_c1 = a_c1; v_uv01 = a_uv01; v_uv23 = a_uv23; v_uv45 = a_uv45; v_uv67 = a_uv67;\n"
+    "    v_q0123 = vec4(1.0); v_q4567 = vec4(1.0);\n"
     "}\n";
 
 __attribute__((unused)) static const char *TEV_FS =
@@ -38,7 +56,10 @@ __attribute__((unused)) static const char *TEV_FS =
     "layout(binding=6) uniform sampler2D tex6; layout(binding=7) uniform sampler2D tex7;\n"
     "layout(location=0) in vec4 v_c0; layout(location=1) in vec4 v_c1; layout(location=2) in vec4 v_uv01;"
     "layout(location=3) in vec4 v_uv23; layout(location=4) in vec4 v_uv45; layout(location=5) in vec4 v_uv67;\n"
+    "layout(location=6) in vec4 v_q0123; layout(location=7) in vec4 v_q4567;\n"
     "out vec4 o_color;\n"
+    PQ_GLSL
+    "vec4 pq2(vec4 uv, vec2 q) { return vec4(pq(uv.xy, q.x), pq(uv.zw, q.y)); }\n"
     "vec4 sample_map(uint m, vec2 uv, vec2 gx, vec2 gy) {\n"
     "    switch (m) {\n"
     "    case 0u: return textureGrad(tex0, uv, gx, gy);\n"
@@ -94,9 +115,16 @@ __attribute__((unused)) static const char *TEV_FS =
     "    }\n"
     "}\n"
     "void main() {\n"
-    "    vec4 uvp[4] = vec4[4](v_uv01, v_uv23, v_uv45, v_uv67);\n"
-    "    vec4 ddx[4] = vec4[4](dFdx(v_uv01), dFdx(v_uv23), dFdx(v_uv45), dFdx(v_uv67));\n"
-    "    vec4 ddy[4] = vec4[4](dFdy(v_uv01), dFdy(v_uv23), dFdy(v_uv45), dFdy(v_uv67));\n"
+    "    vec4 uvp[4] = vec4[4](pq2(v_uv01, v_q0123.xy), pq2(v_uv23, v_q0123.zw), pq2(v_uv45, v_q4567.xy), pq2(v_uv67, v_q4567.zw));\n"
+    "    vec4 ddx[4] = vec4[4](dFdx(uvp[0]), dFdx(uvp[1]), dFdx(uvp[2]), dFdx(uvp[3]));\n"
+    "    vec4 ddy[4] = vec4[4](dFdy(uvp[0]), dFdy(uvp[1]), dFdy(uvp[2]), dFdy(uvp[3]));\n"
+    /* projected coordinates: the top level, no anisotropic averaging (as sproj) */
+    "    vec4 qs[2] = vec4[2](v_q0123, v_q4567);\n"
+    "    for (int i = 0; i < 4; i++) {\n"
+    "        vec2 qq = i < 2 ? (i == 0 ? qs[0].xy : qs[0].zw) : (i == 2 ? qs[1].xy : qs[1].zw);\n"
+    "        if (qq.x != 1.0) { ddx[i].xy = vec2(0.0); ddy[i].xy = vec2(0.0); }\n"
+    "        if (qq.y != 1.0) { ddx[i].zw = vec2(0.0); ddy[i].zw = vec2(0.0); }\n"
+    "    }\n"
     "    vec4 regs[4] = tev.regs;\n"
     "    uint n = min(tev.params.x, 16u);\n"
     "    for (uint s = 0u; s < n; s++) {\n"

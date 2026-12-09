@@ -7,6 +7,7 @@
  * same Tev uniform block, so a specialised program is a drop-in replacement for the uber shader.
  * Semantics follow TEV_FS line by line. Pure C (no renderer calls) so the PC build can test it. */
 #include "tev_gen.h"
+#include "shaders_glsl.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -94,7 +95,10 @@ size_t tev_gen_fs(const TevState *t, char *dst, size_t cap) {
            "layout(binding=6) uniform sampler2D tex6; layout(binding=7) uniform sampler2D tex7;\n"
            "layout(location=0) in vec4 v_c0; layout(location=1) in vec4 v_c1; layout(location=2) in vec4 v_uv01;"
            "layout(location=3) in vec4 v_uv23; layout(location=4) in vec4 v_uv45; layout(location=5) in vec4 v_uv67;\n"
+           "layout(location=6) in vec4 v_q0123; layout(location=7) in vec4 v_q4567;\n"
            "out vec4 o_color;\n"
+           /* projected texture coordinates: divided and sampled per pixel (shaders_glsl.h PQ_GLSL) */
+           PQ_GLSL
            "uint u8v(float x) { return uint(round(clamp(x, 0.0, 1.0) * 255.0)); }\n"
            "void main() {\n"
            "vec4 R0 = tev.regs[0], R1 = tev.regs[1], R2 = tev.regs[2], R3 = tev.regs[3];\n"
@@ -106,7 +110,11 @@ size_t tev_gen_fs(const TevState *t, char *dst, size_t cap) {
         char sw[6], kexpr[64];
         out(b, "// stage %u\n", s);
         swizzle(swap, (aenv >> 2) & 3, sw);
-        if (en) out(b, "tx = texture(tex%u, %s.%s)%s;", map, uvn[tc >> 1], tc & 1 ? "zw" : "xy", sw);
+        if (en) {
+            char q[16];
+            snprintf(q, sizeof q, "v_q%s.%c", tc < 4 ? "0123" : "4567", "xyzw"[tc & 3]);
+            out(b, "tx = sproj(tex%u, pq(%s.%s, %s), %s)%s;", map, uvn[tc >> 1], tc & 1 ? "zw" : "xy", q, q, sw);
+        }
         else out(b, "tx = vec4(1.0);");
         swizzle(swap, aenv & 3, sw);
         out(b, "ras = %s%s;", chan == 0 ? "v_c0" : chan == 1 ? "v_c1" : "vec4(0.0)", chan <= 1 ? sw : "");
