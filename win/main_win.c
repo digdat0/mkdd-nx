@@ -1286,6 +1286,7 @@ int main(int argc, char **argv) {
         g_hud_mirror = g_set.hud_style == 2 && !(g_set.hud_hide & HUD_MIRROR);
         g_speed_kmh = g_set.speed_kmh;
         g_vsplit = g_set.vsplit;
+        g_split_objects = g_lan_play ? 0 : g_set.split_objects;
         g_any_kart = g_lan_play ? 0 : g_set.any_kart;
         g_laps = g_lan_play ? 0 : (uint32_t)g_set.laps;
         cheats_apply();

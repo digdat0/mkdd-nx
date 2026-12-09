@@ -59,6 +59,36 @@ uint64_t i_FUN_8018c878(Ctx *c, uint8_t *M, ARGS) {
 #define BOL_HEAD 0x7c
 #define ROUTE_WIDTH 600.0f /* CL point scale: how far either side of the line the karts keep */
 static bool s_route_cpus;
+/* g_split_objects (rt.h): BOL header +0x1E the object count, +0x54 the objects' offset; each object
+ * 0x40 bytes, +0x2D its presence (bit 0 single player, bit 1 split screen). The game leaves out
+ * objects without bit 1 with 2 or more players; those with only bit 0 get bit 1 here, before
+ * loadCrsData reads them. The BOL stays loaded between races of the same course, so the bytes changed
+ * last time are put back first (when it is the same BOL), and the option off then means the
+ * game's own objects again. */
+volatile uint32_t g_split_objects;
+#define SOLO_MAX 256
+static uint32_t s_solo_bol, s_solo_hash, s_solo_n, s_solo_at[SOLO_MAX];
+static void solo_objects(Ctx *c, uint8_t *M, uint32_t bol, uint32_t hash, int players) {
+    if (s_solo_bol == bol && s_solo_hash == hash)
+        for (uint32_t i = 0; i < s_solo_n; i++)
+            if (mld(c, M, s_solo_at[i], 1) == 3) mst(c, M, s_solo_at[i], 1, 1);
+    s_solo_bol = 0, s_solo_n = 0;
+    if (!g_split_objects || players < 2) return;
+    uint32_t n = ld16(c, M, bol + 0x1e), off = ld32(c, M, bol + 0x54);
+    if (!n || n > 4096 || !off || off > 0x200000 || !ram_ptr(bol + off) || !ram_ptr(bol + off + 0x40 * n - 1)) return;
+    uint32_t added = 0;
+    for (uint32_t i = 0; i < n && s_solo_n < SOLO_MAX; i++) {
+        uint32_t o = bol + off + 0x40 * i, pr = (uint32_t)mld(c, M, o + 0x2d, 1);
+        if (pr != 1) continue;
+        rt_log("split objects: object %u (id %#x) at %.0f %.0f %.0f, single player only: placed in split screen too", i,
+               ld16(c, M, o + 0x24), (double)ldf(c, M, o), (double)ldf(c, M, o + 4), (double)ldf(c, M, o + 8));
+        mst(c, M, o + 0x2d, 1, 3);
+        s_solo_at[s_solo_n++] = o + 0x2d;
+        added++;
+    }
+    if (s_solo_n) s_solo_bol = bol, s_solo_hash = hash;
+    rt_log("split objects: %u players, %u of the course's %u objects added", players, added, n);
+}
 /* A kart's start in a battle is the BOL's with its number as ID (+0x25), and the game reads through
  * what it finds, so an arena needs one for every kart (the game's, Plus's and RTGP's have 8). One
  * with too few gets a table of its own in our pool: its starts, then one for each missing kart, a
@@ -131,6 +161,19 @@ static int s_net_start[ROUTE_NETS + 1], s_nets, s_kart_net[8], s_cl_n;
 static uint32_t s_cl_mem, s_cl_base;
 static void bai_reset(void);
 static void bai_graph(const int16_t *grp);
+/* ResMgr::loadCourseData(course, order): the course select asks for order 1 with 2 or more screens
+ * (gRaceInfo +0x22 >= 2), and ResMgr::loadCourseTask then loads Course/<name>L.arc, the lower-detail
+ * copy (Dino Dino Jungle's has no cave crystals), instead of <name>.arc (order 2). With
+ * g_split_objects the full course is loaded in split screen too. */
+uint64_t i_loadCourseData__6ResMgrF9ECourseIDQ26ResMgr11CourseOrder(Ctx *c, uint8_t *M, ARGS) {
+    UNUSED_ARGS;
+    if (g_split_objects && (uint32_t)a1 == 1) {
+        rt_log("split objects: course %#x, the full-detail archive instead of the split screen's L copy", (unsigned)a0);
+        ctx_set_gpr(c, 4, 2);
+    }
+    ctx_call_orig(c, g_native_addr[NAT_loadCourseData__6ResMgrF9ECourseIDQ26ResMgr11CourseOrder]);
+    return 0;
+}
 uint64_t i_loadCrsData__6CourseFb(Ctx *c, uint8_t *M, ARGS) {
     UNUSED_ARGS;
     uint32_t crs = ld32(c, M, (uint32_t)a0 + 0x4dc), bol = ram_ptr(crs) ? ld32(c, M, crs + 4) : 0;
@@ -152,6 +195,7 @@ uint64_t i_loadCrsData__6CourseFb(Ctx *c, uint8_t *M, ARGS) {
         static int16_t grp[ROUTE_POINTS];
         static uint32_t mem;
         int karts = (int16_t)ld16(c, M, RACE_INFO + 0x1c), players = (int16_t)ld16(c, M, RACE_INFO + 0x1e);
+        solo_objects(c, M, bol, h, players);
         int want = karts - players < 1 ? 1 : karts - players > ROUTE_NETS ? ROUTE_NETS : karts - players;
         int n = battle_on() && battle && ld16(c, M, bol + 0x1a) == 0 ? route_load(pts, grp, ROUTE_POINTS, want, s_net_start, &s_nets) : 0;
         int have = (int)mld(c, M, bol + 0x3b, 1);

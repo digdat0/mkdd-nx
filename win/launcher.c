@@ -76,6 +76,7 @@ static int s_nctl;
 
 /* the controls whose values are read back on PLAY */
 static HWND c_disc, c_wide, c_fps, c_log, c_lan, c_peer, c_show;
+static HWND c_solo;
 static HWND c_winsize, c_full, c_res, c_aniso, c_hd, c_border, c_fov43, c_fov169;
 static HWND c_dev, c_vol, c_vol_txt, c_lat, c_music;
 static HWND c_pads, c_rumble, c_map[MAP_COUNT][2], c_pad_sel, c_pad_player;
@@ -740,7 +741,8 @@ static void build(void) {
     c_wide = toggle(P_GAME, "Widescreen (16:9)", g_set.wide, L, y, 280);
     label(P_GAME, "Frame rate counter", L + 300, y, 140);
     static const char *const FPS[] = {"Off", "FPS", "FPS and frame times"};
-    c_fps = combo_list(P_GAME, L + 440, y, 180, FPS, 3, g_set.show_fps), y += 40;
+    c_fps = combo_list(P_GAME, L + 440, y, 180, FPS, 3, g_set.show_fps), y += 36;
+    c_solo = toggle(P_GAME, "Split screen: full single-player detail (courses and objects, e.g. Dino Dino Jungle's cave crystals)", g_set.split_objects, L, y, W - 20), y += 36;
     heading(P_GAME, "LAN play", L, y), y += 26;
     c_lan = toggle(P_GAME, "LAN play (the game's Broadband Adapter LAN mode)", g_set.lan, L, y, 460), y += 32;
     label(P_GAME, "Other computer or Switch's address (only for networks that block broadcasts):", L, y, W - 20), y += 24;
@@ -951,6 +953,7 @@ static void apply(void) {
     g_set.wide = checked(c_wide);
     g_set.show_fps = combo_get(c_fps);
     g_set.lan = checked(c_lan);
+    g_set.split_objects = checked(c_solo);
     GetWindowTextA(c_peer, g_set.lan_peer, sizeof g_set.lan_peer);
     g_set.logging = combo_get(c_log);
     g_win.launcher = checked(c_show);

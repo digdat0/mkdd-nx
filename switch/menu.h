@@ -52,6 +52,7 @@ typedef struct {
     int hud_style;     /* race HUD, single player: 0 classic (the game's), 1 modern (runtime native.c MODERN, the default), 2 dashboard (one player; more: modern), its rear-view mirror in hud_hide (HUD_MIRROR) */
     bool speed_kmh;    /* speedometer in km/h; mph (the US game's) when false */
     bool vsplit;       /* two players side by side (MULTIPLAYER > SPLIT SCREEN); top and bottom (the game's) when false */
+    bool split_objects; /* MULTIPLAYER > FULL DETAIL: the single-player course archive and objects in split screen too (battle.c) */
     int camera;        /* race camera (CAMERA VIEW): 0 the game's, 1 DRIVER FPV, 2 KART FPV (first person, the kart's front in view) */
     int drv_up, drv_forward, drv_tilt; /* DRIVER FPV: eye above and ahead of the driver's head, degrees down */
     int kart_up, kart_forward, kart_tilt; /* KART view if the kart can't be read: eye above and ahead of the driver's head, degrees down */

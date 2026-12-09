@@ -198,6 +198,7 @@ static void defaults(void) {
     g_set.hud_style = 1; /* modern */
     g_set.speed_kmh = false;
     g_set.vsplit = false;
+    g_set.split_objects = false;
     g_set.camera = 0;
     g_set.drv_up = DRV_UP, g_set.drv_forward = DRV_FWD, g_set.drv_tilt = DRV_TILT;
     g_set.kart_up = KART_UP, g_set.kart_forward = KART_FWD, g_set.kart_tilt = KART_TILT;
@@ -228,10 +229,10 @@ static void apply_logging(void) {
 /* what a report needs to know (from loading and each save; an unchanged line is dropped by rt_log) */
 static void settings_log(void) {
     rt_log("settings: 16:9 %d, fov %d / %d, fps %d, logging %d, rumble %d, unlock all %d, res docked %d handheld %d, aniso %d, hd %d, "
-           "mod %s, characters %d, stereo music %d, extra karts %d, clocks %d, camera %d, any kart %d, laps %d, multi-thread cpu %d, single battle %d, battle karts %d, bomb hits %d, vs karts %d, split %d, lan %d",
+           "mod %s, characters %d, stereo music %d, extra karts %d, clocks %d, camera %d, any kart %d, laps %d, multi-thread cpu %d, single battle %d, battle karts %d, bomb hits %d, vs karts %d, split %d, full detail %d, lan %d",
            g_set.wide, g_set.fov[0], g_set.fov[1], g_set.show_fps, g_set.logging, g_set.rumble, g_set.unlock_all, g_set.docked_res, g_set.handheld_res,
            g_set.aniso, g_set.hd_textures, g_set.mod, g_set.characters, g_set.audio, g_set.karts, g_set.game_clocks, g_set.camera, g_set.any_kart, g_set.laps, g_set.mt_cpu,
-           g_set.battle_cpus, g_set.battle_karts, g_set.bomb_hits, g_set.vs_karts, g_set.vsplit, g_set.lan);
+           g_set.battle_cpus, g_set.battle_karts, g_set.bomb_hits, g_set.vs_karts, g_set.vsplit, g_set.split_objects, g_set.lan);
 }
 
 void settings_load(const char *path) {
@@ -318,6 +319,7 @@ void settings_load(const char *path) {
         else if (!strcmp(k, "hud_style")) g_set.hud_style = atoi(v) == 3 ? 2 : atoi(v) >= 0 && atoi(v) <= 2 ? atoi(v) : 1; /* 3: PILLS + MIRROR before, the mirror now an asset */
         else if (!strcmp(k, "speed_kmh")) g_set.speed_kmh = atoi(v) != 0;
         else if (!strcmp(k, "split_side_by_side")) g_set.vsplit = atoi(v) != 0;
+        else if (!strcmp(k, "split_solo_objects")) g_set.split_objects = atoi(v) != 0;
         else if (!strcmp(k, "camera_view")) g_set.camera = atoi(v) < 0 || atoi(v) > 2 ? 0 : atoi(v), view_seen = true;
         else if (!strcmp(k, "camera")) old_view = atoi(v);
         else if (!strcmp(k, "driver_eye_up")) g_set.drv_up = atoi(v);
@@ -431,6 +433,7 @@ void settings_save(void) {
     fprintf(f, "karts=%d\n", g_set.karts);
     fprintf(f, "game_clocks=%d\n", g_set.game_clocks);
     fprintf(f, "split_side_by_side=%d\n", g_set.vsplit);
+    fprintf(f, "split_solo_objects=%d\n", g_set.split_objects);
     fprintf(f, "lan=%d\nlan_peer=%s\n", g_set.lan, g_set.lan_peer);
     fprintf(f, "special_items=%d\nspecial=", g_set.special_mode);
     for (int i = 0; i < 20; i++) fputc('0' + g_set.special[i] % 10, f);
@@ -544,7 +547,7 @@ enum { PAGE_MAIN, PAGE_MAP, PAGE_EXIT, PAGE_COLOR, PAGE_DEBUG, PAGE_GFX, PAGE_UP
 /* the main page's rows; UPDATE and DEBUG sit on EXIT GAME's row, at its right (LEFT/RIGHT there) */
 enum { M_GAME, M_GFX, M_CAM, M_CTRL, M_MULTI, M_MODS, M_CHEATS, M_EXIT, M_UPDATE, M_DEBUG, M_COUNT };
 enum { MD_MOD, MD_LANG, MD_AUDIO, MD_HD, MD_CHARS, MD_KARTS, MD_RESTART, MD_BACK, MD_COUNT };
-enum { MP_SPLIT, MP_LAN, MP_BACK, MP_COUNT };
+enum { MP_SPLIT, MP_SOLO, MP_LAN, MP_BACK, MP_COUNT };
 /* LAN PLAY's page (A on MULTIPLAYER's LAN PLAY): RESTART NOW only while a change waits for one (lan_rows) */
 enum { LN_LAN, LN_PEER, LN_LINK, LN_RESTART, LN_BACK, LN_COUNT };
 static unsigned s_mods_found, s_mod_running;
@@ -1079,6 +1082,7 @@ bool menu_input(const uint64_t down_[4], const uint64_t held_[4], bool *quit) {
     if (s_page == PAGE_MULTI && (ok || side)) {
         switch (*sel) {
         case MP_SPLIT: g_set.vsplit = !g_set.vsplit; settings_save(); break;
+        case MP_SOLO: g_set.split_objects = !g_set.split_objects; settings_save(); break;
         case MP_LAN:
             if (ok) { s_page = PAGE_LAN; s_sel[PAGE_LAN] = 0; }
             else { g_set.lan = !g_set.lan; settings_save(); }
@@ -1779,12 +1783,13 @@ void menu_draw(int w, int h, float fps, const char *perf) {
                    : s == MD_RESTART                 ? restart_hint()
                                                      : "B: BACK";
         } else if (s_page == PAGE_MULTI) {
-            static const char *labels[MP_COUNT] = {"SPLIT SCREEN", "LAN PLAY", "BACK"};
-            const char *values[MP_COUNT] = {g_set.vsplit ? "SIDE BY SIDE" : "TOP AND BOTTOM", g_set.lan ? "ON" : "OFF", NULL};
-            static const bool more[MP_COUNT] = {false, true, false};
+            static const char *labels[MP_COUNT] = {"SPLIT SCREEN", "FULL DETAIL", "LAN PLAY", "BACK"};
+            const char *values[MP_COUNT] = {g_set.vsplit ? "SIDE BY SIDE" : "TOP AND BOTTOM", g_set.split_objects ? "ON" : "OFF", g_set.lan ? "ON" : "OFF", NULL};
+            static const bool more[MP_COUNT] = {false, false, true, false};
             for (int i = 0; i < MP_COUNT; i++, ry += rh) mrow(x, ROW_Y(i, MP_COUNT), pw, rh, k, s_sel[PAGE_MULTI] == i, labels[i], values[i], more[i]);
             const int s = s_sel[PAGE_MULTI];
             hint = s == MP_SPLIT                  ? "2 PLAYERS: THE SCREENS LEFT AND RIGHT OR TOP AND BOTTOM"
+                   : s == MP_SOLO                 ? "SPLIT SCREEN: THE SINGLE PLAYER COURSES AND OBJECTS (DINO DINO JUNGLE'S CRYSTALS). NEXT COURSE"
                    : s == MP_LAN && lan_pending() ? "A: LAN SETTINGS. CHANGES AFTER A RESTART: SEE RESTART NOW THERE"
                    : s == MP_LAN                  ? "A: LAN SETTINGS AND CONNECTION   LEFT/RIGHT: ON, OFF"
                                                   : "B: BACK";
