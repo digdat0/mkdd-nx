@@ -64,7 +64,7 @@ F11 or Alt+Enter toggles borderless full screen.
 win/build_win.sh /e/MKDD/genM4
 ```
 
-Needs MSYS2 at `C:\msys64` with the UCRT64 gcc, zstd, SDL2 and xz (`mingw-w64-ucrt-x86_64-gcc`,
+Needs MSYS2 at `C:\msys64` with the UCRT64 gcc, zstd, SDL2 and xz (`mingw-w64-ucrt-x86_64-gcc`, `mingw-w64-ucrt-x86_64-libiconv`,
 `mingw-w64-ucrt-x86_64-zstd`, `mingw-w64-ucrt-x86_64-SDL2`, `mingw-w64-ucrt-x86_64-xz`). Output: `build-win/MKDD-NX.exe`, statically linked (no DLLs).
 
 Release zip: `win/package.sh /e/MKDD/genM4` builds, then writes `dist/MKDD-NX-Windows-<version>.zip` (the exe,
