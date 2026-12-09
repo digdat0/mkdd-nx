@@ -84,6 +84,12 @@ typedef struct {
     float fog_color[4];    /* [r, g, b, fsel | proj << 3] */
     uint64_t textures[8];  /* texture cache keys (0 = none) */
     int blend;
+    /* Indirect texturing (not drawn yet: recorded for the diagnostics, gx_dump_frame and the
+     * logs/mkdd.log "gx-diag" lines): ind_n = indirect stages (gen mode bits 16-18), ind_ref =
+     * BP 0x27 (map | coord << 3 per stage, 6 bits each), ind_ss = BP 0x25 / 0x26 (coordinate
+     * scales), ind_mtx = BP 0x06-0x0E (three 2x3 matrices, 3 registers each), ind_cmd = BP 0x10 +
+     * stage (each TEV stage's indirect command). */
+    uint32_t ind_n, ind_ref, ind_ss[2], ind_mtx[9], ind_cmd[16];
 } TevState;
 
 typedef struct {

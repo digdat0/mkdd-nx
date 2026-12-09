@@ -421,6 +421,77 @@ static const float *matrices(uint32_t pmtx) {
     return G.mtx_cache[i];
 }
 
+/* ---- diagnostics: what the decoder does not draw ----
+ * logs/mkdd.log gets "gx-diag" lines: each new material that uses indirect texturing (its indirect
+ * stages, matrices, the stages' indirect commands and the textures they read), each new kind of
+ * line / point draw (dropped: prim_tris), and every 300 frames how many of the last ones had any. */
+static U64Map s_diag_seen;
+static unsigned s_diag_logged;
+static struct { unsigned frames, ind_frames, ind_max, lp_draws, lp_verts, copies; uint64_t ind_idx; } s_diag;
+static bool tev_indirect(const TevState *t) {
+    if (t->ind_n) return true;
+    for (unsigned s = 0; s < t->params[0] && s < 16; s++)
+        if (t->ind_cmd[s] & 0x1FFFFF) return true;
+    return false;
+}
+static void diag_tex(char *o, size_t n, uint64_t k) {
+    if (!k) { snprintf(o, n, "none"); return; }
+    if ((k & 0xFFFF000000000000ull) == RT_TAG) { snprintf(o, n, "EFB copy at %#x mode %#x", (uint32_t)k, (uint32_t)(k >> 32) & 0xFFFF); return; }
+    GxTexture *tx = gx_texture_acquire(k);
+    if (!tx) { snprintf(o, n, "key %#llx (not stored yet)", (unsigned long long)k); return; }
+    snprintf(o, n, "%ux%u fmt %u wrap %u/%u", tx->width, tx->height, tx->fmt, tx->wrap_s, tx->wrap_t);
+    gx_texture_release(tx);
+}
+static void diag_material(const TevState *t, uint64_t key) {
+    if (s_diag_logged >= 64 || !tev_indirect(t) || u64map_get(&s_diag_seen, key, NULL)) return;
+    u64map_put(&s_diag_seen, key, 1);
+    s_diag_logged++;
+    char tx[96];
+    rt_log("gx-diag: indirect material %u: %u indirect stages, iref %#08x, scale %#08x %#08x, %u TEV stages, z %#x blend %#x",
+           s_diag_logged, t->ind_n, t->ind_ref, t->ind_ss[0], t->ind_ss[1], t->params[0], t->pipe[0], t->pipe[1]);
+    for (unsigned i = 0; i < t->ind_n && i < 4; i++) {
+        unsigned map = bits(t->ind_ref, 6 * i, 3), tc = bits(t->ind_ref, 6 * i + 3, 3);
+        diag_tex(tx, sizeof tx, t->textures[map]);
+        rt_log("gx-diag:   indirect stage %u: map %u coord %u, scale s %u t %u, texture %s", i, map, tc,
+               bits(t->ind_ss[i >> 1], 8 * (i & 1), 4), bits(t->ind_ss[i >> 1], 8 * (i & 1) + 4, 4), tx);
+    }
+    for (unsigned m = 0; m < 3; m++)
+        rt_log("gx-diag:   matrix %u: %#08x %#08x %#08x", m, t->ind_mtx[3 * m], t->ind_mtx[3 * m + 1], t->ind_mtx[3 * m + 2]);
+    for (unsigned s = 0; s < t->params[0] && s < 16; s++) {
+        uint32_t o = t->stages[s][2];
+        diag_tex(tx, sizeof tx, (o >> 7) & 1 ? t->textures[o & 7] : 0);
+        rt_log("gx-diag:   stage %u: c %#08x a %#08x map %u coord %u en %u chan %u, ind %#08x, texture %s", s, t->stages[s][0], t->stages[s][1],
+               o & 7, (o >> 4) & 7, (o >> 7) & 1, (o >> 8) & 7, t->ind_cmd[s], tx);
+    }
+}
+static void diag_lines(uint32_t prim, unsigned n, unsigned vat) {
+    s_diag.lp_draws++;
+    s_diag.lp_verts += n;
+    uint64_t k = G.mat_key ^ ((uint64_t)prim << 56) ^ ((uint64_t)vat << 48);
+    if (s_diag_logged >= 64 || u64map_get(&s_diag_seen, k, NULL)) return;
+    u64map_put(&s_diag_seen, k, 1);
+    s_diag_logged++;
+    const TevState *t = &G.mat_tev;
+    char tx[96];
+    diag_tex(tx, sizeof tx, t->textures[t->stages[0][2] & 7]);
+    rt_log("gx-diag: %s draw (dropped): %u vertices, VAT %u, BP 0x22 %#08x (line width / point size), %u TEV stages, z %#x blend %#x, stage 0 texture %s%s",
+           prim == 0xA8 ? "lines" : prim == 0xB0 ? "line strip" : "points", n, vat, G.bp[0x22], t->params[0], t->pipe[0], t->pipe[1], tx,
+           tev_indirect(t) ? ", uses indirect texturing" : "");
+}
+static void diag_frame(const Frame *f) {
+    unsigned nb = 0;
+    for (size_t i = 0; i < f->batches.len; i++)
+        if (tev_indirect(&f->batches.data[i].tev)) nb++, s_diag.ind_idx += f->batches.data[i].index_count;
+    for (size_t i = 0; i < f->copies.len; i++) s_diag.copies += !((f->copies.data[i].bp52 >> 14) & 1);
+    s_diag.ind_frames += nb != 0;
+    if (nb > s_diag.ind_max) s_diag.ind_max = nb;
+    if (++s_diag.frames < 300) return;
+    if (s_diag.ind_frames || s_diag.lp_draws)
+        rt_log("gx-diag: last %u frames: %u with indirect-textured batches (up to %u a frame, %llu indices), %u line/point draws (%u vertices) dropped, %u EFB copies to textures",
+               s_diag.frames, s_diag.ind_frames, s_diag.ind_max, (unsigned long long)s_diag.ind_idx, s_diag.lp_draws, s_diag.lp_verts, s_diag.copies);
+    memset(&s_diag, 0, sizeof s_diag);
+}
+
 static void vc_frame(uint32_t frame_verts);
 static void vj_join(void);
 static void end_frame(void) {
@@ -444,6 +515,7 @@ static void end_frame(void) {
     f->clear[2] = (float)(gb & 0xFF) / 255.0f;
     f->clear[3] = (float)((ar >> 8) & 0xFF) / 255.0f;
     vc_frame((uint32_t)f->nverts);
+    diag_frame(f);
     publish(f);
     s_vb_frame = s_rec_frame = s_tmi_frame = NULL;
     G.slot_frame = G.lblock_frame = NULL;
@@ -739,6 +811,17 @@ static uint8_t material(TevState *t) {
         t->stages[s][1] = G.bp[0xC1 + 2 * s];
         t->stages[s][2] = map | (tc << 4) | (en << 7) | (chan << 8);
         t->stages[s][3] = kc | (ka << 8);
+        t->ind_cmd[s] = G.bp[0x10 + s];
+    }
+    /* indirect stages: their maps and coordinates are read too (see TevState.ind_n) */
+    t->ind_n = bits(genmode, 16, 3);
+    t->ind_ref = G.bp[0x27];
+    t->ind_ss[0] = G.bp[0x25];
+    t->ind_ss[1] = G.bp[0x26];
+    for (unsigned i = 0; i < 9; i++) t->ind_mtx[i] = G.bp[0x06 + i];
+    for (unsigned i = 0; i < t->ind_n && i < 4; i++) {
+        maps |= (uint8_t)(1u << bits(t->ind_ref, 6 * i, 3));
+        uvs |= (uint8_t)(1u << bits(t->ind_ref, 6 * i + 3, 3));
     }
     for (unsigned map = 0; map < 8; map++)
         if (maps & (1u << map)) t->textures[map] = texture(map);
@@ -795,6 +878,7 @@ static uint64_t tev_key(const TevState *t) {
     h = hash_words(h, t->fog, sizeof t->fog);
     h = hash_words(h, t->fog_color, sizeof t->fog_color);
     h = hash_words(h, t->textures, sizeof t->textures);
+    h = hash_words(h, &t->ind_n, sizeof t->ind_n + sizeof t->ind_ref + sizeof t->ind_ss + sizeof t->ind_mtx + sizeof t->ind_cmd);
     return hash_words(h, &t->blend, sizeof t->blend);
 }
 
@@ -1582,6 +1666,7 @@ static DrawSetup *draw_prepare_body(uint32_t cmd, const VtxFormat **fo) {
     if (!G.mat_valid || G.mat_gen != G.state_gen) {
         G.mat_uvs = material(&G.mat_tev);
         G.mat_key = tev_key(&G.mat_tev);
+        diag_material(&G.mat_tev, G.mat_key);
         G.mat_gen = G.state_gen;
         G.mat_valid = true;
     }
@@ -2196,6 +2281,15 @@ static void draw_body(uint32_t cmd, const uint8_t *c) {
     case 0x90: tris = n / 3; break;
     case 0x98: case 0xA0: tris = n >= 2 ? n - 2 : 0; break;
     default: tris = 0; /* lines and points are not drawn */
+    }
+    if (prim >= 0xA8) {
+        if (!G.mat_valid || G.mat_gen != G.state_gen) { /* (their material, for the log) */
+            G.mat_uvs = material(&G.mat_tev);
+            G.mat_key = tev_key(&G.mat_tev);
+            G.mat_gen = G.state_gen;
+            G.mat_valid = true;
+        }
+        diag_lines(prim, n, cmd & 7);
     }
     if (!tris) return;
     /* A desynced FIFO (garbage read as draws) asked for 2 million vertices in one frame and the
@@ -3008,7 +3102,11 @@ bool gx_dump_frame(const char *path) {
                 i, b->vert_count, b->index_count, b->layout, b->hud, b->rect[0], b->rect[1], b->rect[2], b->rect[3],
                 t->pipe[0], t->pipe[1], t->pipe[2], t->pipe[3], t->params[0], t->params[1], t->params[2]);
         for (unsigned s = 0; s < t->params[0] && s < 16; s++)
-            fprintf(o, "  stage %u: c %#08x a %#08x order %#x ksel %#x\n", s, t->stages[s][0], t->stages[s][1], t->stages[s][2], t->stages[s][3]);
+            fprintf(o, "  stage %u: c %#08x a %#08x order %#x ksel %#x ind %#08x\n", s, t->stages[s][0], t->stages[s][1], t->stages[s][2], t->stages[s][3], t->ind_cmd[s]);
+        if (tev_indirect(t))
+            fprintf(o, "  INDIRECT: %u stages, iref %#08x, scale %#08x %#08x, mtx %#08x %#08x %#08x | %#08x %#08x %#08x | %#08x %#08x %#08x\n", t->ind_n, t->ind_ref,
+                    t->ind_ss[0], t->ind_ss[1], t->ind_mtx[0], t->ind_mtx[1], t->ind_mtx[2], t->ind_mtx[3], t->ind_mtx[4], t->ind_mtx[5], t->ind_mtx[6],
+                    t->ind_mtx[7], t->ind_mtx[8]);
         fprintf(o, "  regs");
         for (int r = 0; r < 4; r++) fprintf(o, " [%.2f %.2f %.2f %.2f]", t->regs[r][0], t->regs[r][1], t->regs[r][2], t->regs[r][3]);
         fprintf(o, "\n  konst");

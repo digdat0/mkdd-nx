@@ -75,6 +75,16 @@ const char g_build_stamp[] = __DATE__ " " __TIME__;
 
 #define HD_PATH MODS_DIR "/hd/" HD_FILE
 
+/* F9 (debugging): the latest decoded frame as text, logs/frame_NNN.txt (gx_dump_frame): every batch's
+ * TEV, blend, texture and indirect state, a few vertices through the XF stage */
+static void diag_dump(void) {
+    static unsigned n;
+    char path[64];
+    snprintf(path, sizeof path, "logs/frame_%03u.txt", ++n);
+    bool ok = gx_dump_frame(path);
+    rt_log("gx-diag: F9 frame dump %s %s", path, ok ? "written" : "failed (no frame yet)");
+}
+
 /* a message's Windows wording or Linux wording */
 #ifdef _WIN32
 #define SW_EXE(win, lin) (win)
@@ -238,6 +248,7 @@ static LRESULT CALLBACK wnd_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         /* fall through */
     case WM_KEYDOWN:
         if (wp == VK_F11 && !(lp & (1 << 30))) toggle_fullscreen();
+        if (wp == VK_F9 && !(lp & (1 << 30))) diag_dump();
         if (wp < 256) s_key[wp] = s_key_hit[wp] = true;
         if (m == WM_SYSKEYDOWN && wp == VK_F4) s_closed = true;
         return 0;
@@ -358,6 +369,7 @@ void win_pump(void) {
                 toggle_fullscreen();
                 break;
             }
+            if (!e.key.repeat && sc == SDL_SCANCODE_F9) diag_dump();
             int vk = vk_of_scancode(sc);
             if (vk > 0 && vk < 256) s_key[vk] = s_key_hit[vk] = true;
             break;
