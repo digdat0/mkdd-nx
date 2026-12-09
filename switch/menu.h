@@ -12,6 +12,7 @@ typedef struct {
                           (else 4:3 pillarboxed) */
     int ultra;         /* PC: the widescreen's shape, 0 16:9, 1 21:9, 2 32:9 (the Switch is always 16:9) */
     int sharpen;       /* PC: SHARPEN on the picture as it goes to the screen: 0 off, 1 low, 2 medium, 3 high */
+    bool ppl;          /* PC: PER-PIXEL LIGHTING (launcher; switch/tev_gen.h g_tev_ppl), off: per vertex, as the GameCube */
     int ssaa;          /* PC: ANTI-ALIASING with AUTO resolution, supersampling: 0 off, 1 2x (1.5x a side), 2 4x (2x a side) */
     int show_fps;      /* 0 off, 1 FPS, 2 FPS + frame times (GAME / GX / RENDER ms) */
     int rumble;        /* 0 off, 1 low, 2 high */

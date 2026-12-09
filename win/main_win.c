@@ -69,6 +69,7 @@ typedef int SOCKET;
 #include "../switch/hdtex.h"
 #include "../switch/update.h"
 #include "../switch/mods_setup.h"
+#include "../switch/tev_gen.h"
 #include "../runtime/native.h"
 #include "../runtime/table.h"
 const char g_build_stamp[] = __DATE__ " " __TIME__;
@@ -1267,6 +1268,7 @@ int main(int argc, char **argv) {
     screen("STARTING", NULL, 0.3f);
     if (!render_init()) fatal("GRAPHICS INIT FAILED", "SEE LOGS/MKDD.LOG");
     hdtex_open(HD_PATH);
+    g_tev_ppl = g_set.ppl; /* before the shader cache: its programs are built for this setting */
     render_shader_cache(CFG_DIR "/shaders.bin", shader_progress);
     if (!machine_boot(disc, &s_boot, err, sizeof err)) {
         rt_log("boot failed: %s", err);
@@ -1332,6 +1334,7 @@ int main(int argc, char **argv) {
         }
         render_set_hud43(wide);
         render_set_sharpen((float)(g_set.sharpen % 4) / 3.0f);
+        g_tev_ppl = g_set.ppl;
         g_hud_wide = wide;
         render_set_hd(g_set.hd_textures);
         static const float ANISO[5] = {1, 2, 4, 8, 16};

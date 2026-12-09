@@ -32,10 +32,13 @@ __attribute__((unused)) static const char *PRE_VS =
     "layout(location=0) out vec4 v_c0; layout(location=1) out vec4 v_c1; layout(location=2) out vec4 v_uv01;"
     "layout(location=3) out vec4 v_uv23; layout(location=4) out vec4 v_uv45; layout(location=5) out vec4 v_uv67;\n"
     "layout(location=6) out vec4 v_q0123; layout(location=7) out vec4 v_q4567;\n"
+    "layout(location=8) out vec3 v_view; layout(location=9) out vec3 v_vn; layout(location=10) out vec4 v_rc0;"
+    "layout(location=11) out vec4 v_rc1; layout(location=12) flat out uint v_lrec;\n"
     "void main() {\n"
     "    gl_Position = a_pos;\n"
     "    v_c0 = a_c0; v_c1 = a_c1; v_uv01 = a_uv01; v_uv23 = a_uv23; v_uv45 = a_uv45; v_uv67 = a_uv67;\n"
     "    v_q0123 = vec4(1.0); v_q4567 = vec4(1.0);\n"
+    "    v_view = vec3(0.0); v_vn = vec3(0.0, 0.0, 1.0); v_rc0 = a_c0; v_rc1 = a_c1; v_lrec = 0xFFFFFFFFu;\n"
     "}\n";
 
 __attribute__((unused)) static const char *TEV_FS =

@@ -8,9 +8,12 @@
  * Semantics follow TEV_FS line by line. Pure C (no renderer calls) so the PC build can test it. */
 #include "tev_gen.h"
 #include "shaders_glsl.h"
+#include "xf_vs.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+
+volatile int g_tev_ppl;
 
 static inline uint32_t bitsu(uint32_t v, uint32_t lo, uint32_t n) { return (v >> lo) & ((1u << n) - 1); }
 
@@ -19,6 +22,7 @@ uint64_t tev_shader_key(const TevState *t) {
     uint64_t h = 0xCBF29CE484222325ull;
 #define MIX(v) do { h = (h ^ (uint64_t)(v)) * 0x100000001B3ull; h ^= h >> 31; } while (0)
     MIX(n);
+    MIX(g_tev_ppl != 0);
     for (unsigned s = 0; s < n; s++) {
         MIX(t->stages[s][0]); MIX(t->stages[s][1]);
         /* order: drop the map index of disabled stages' textures? no: map/tc/en/chan all matter */
@@ -99,10 +103,22 @@ size_t tev_gen_fs(const TevState *t, char *dst, size_t cap) {
            "out vec4 o_color;\n"
            /* projected texture coordinates: divided and sampled per pixel (shaders_glsl.h PQ_GLSL) */
            PQ_GLSL
-           "uint u8v(float x) { return uint(round(clamp(x, 0.0, 1.0) * 255.0)); }\n"
-           "void main() {\n"
+           "uint u8v(float x) { return uint(round(clamp(x, 0.0, 1.0) * 255.0)); }\n");
+    bool ppl = g_tev_ppl != 0;
+    if (ppl)
+        out(b, "layout(location=8) in vec3 v_view; layout(location=9) in vec3 v_vn; layout(location=10) in vec4 v_rc0;"
+               "layout(location=11) in vec4 v_rc1; layout(location=12) flat in uint v_lrec;\n"
+               "layout(std430, binding=0) readonly buffer Xf { uvec4 u_xf[]; };\n%s\n", XF_LIGHT_GLSL);
+    out(b, "void main() {\n"
            "vec4 R0 = tev.regs[0], R1 = tev.regs[1], R2 = tev.regs[2], R3 = tev.regs[3];\n"
            "vec4 tx, ras, kc; float ka; vec3 ca, cb, cc, cd, col; float aa, ab, ac, ad, alpha;\n");
+    /* per-pixel lighting: the channels as the vertex shader computes them, here per pixel */
+    if (ppl)
+        out(b, "vec4 L0 = v_c0, L1 = v_c1;\n"
+               "if (v_lrec != 0xFFFFFFFFu) { uvec4 r3 = T(v_lrec + 3u); uint fl = r3.x, chans = (fl >> 3) & 3u; vec3 n = nrm3(v_vn);\n"
+               "L0 = q8(channel(v_lrec, 0u, chans, r3.z, v_view, n, v_rc0, ((fl >> 5) & 1u) != 0u));\n"
+               "L1 = q8(channel(v_lrec, 1u, chans, r3.z, v_view, n, v_rc1, ((fl >> 6) & 1u) != 0u)); }\n");
+    const char *c0n = ppl ? "L0" : "v_c0", *c1n = ppl ? "L1" : "v_c1";
     static const char *uvn[4] = {"v_uv01", "v_uv23", "v_uv45", "v_uv67"};
     for (unsigned s = 0; s < n; s++) {
         uint32_t cenv = t->stages[s][0], aenv = t->stages[s][1], order = t->stages[s][2], ksel = t->stages[s][3];
@@ -117,7 +133,7 @@ size_t tev_gen_fs(const TevState *t, char *dst, size_t cap) {
         }
         else out(b, "tx = vec4(1.0);");
         swizzle(swap, aenv & 3, sw);
-        out(b, "ras = %s%s;", chan == 0 ? "v_c0" : chan == 1 ? "v_c1" : "vec4(0.0)", chan <= 1 ? sw : "");
+        out(b, "ras = %s%s;", chan == 0 ? c0n : chan == 1 ? c1n : "vec4(0.0)", chan <= 1 ? sw : "");
         konst_expr(ksel & 31, kexpr, sizeof kexpr);
         out(b, "kc = %s;", kexpr);
         konst_expr((ksel >> 8) & 31, kexpr, sizeof kexpr);

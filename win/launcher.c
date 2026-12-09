@@ -76,7 +76,7 @@ static int s_nctl;
 
 /* the controls whose values are read back on PLAY */
 static HWND c_disc, c_wide, c_fps, c_log, c_lan, c_peer, c_show;
-static HWND c_aa, c_sharp;
+static HWND c_aa, c_sharp, c_ppl;
 static HWND c_winsize, c_full, c_res, c_aniso, c_hd, c_border, c_fov43, c_fov169;
 static HWND c_dev, c_vol, c_vol_txt, c_lat, c_music;
 static HWND c_pads, c_rumble, c_map[MAP_COUNT][2], c_pad_sel, c_pad_player;
@@ -790,7 +790,8 @@ static void build(void) {
     note(P_GFX, "with Automatic", L + 430, y + 3, 180, 20), y += 34;
     label(P_GFX, "Sharpen", L, y, 170);
     static const char *const SHARP[] = {"Off", "Low", "Medium", "High"};
-    c_sharp = combo_list(P_GFX, L + 180, y, 240, SHARP, 4, g_set.sharpen % 4), y += 34;
+    c_sharp = combo_list(P_GFX, L + 180, y, 240, SHARP, 4, g_set.sharpen % 4);
+    c_ppl = toggle(P_GFX, "Per-pixel lighting", g_set.ppl, L + 430, y, 190), y += 34;
     label(P_GFX, "Texture filtering", L, y, 170);
     static const char *const ANISO[] = {"Normal", "Anisotropic 2x", "Anisotropic 4x", "Anisotropic 8x", "Anisotropic 16x"};
     c_aniso = combo_list(P_GFX, L + 180, y, 240, ANISO, 5, g_set.aniso), y += 34;
@@ -979,6 +980,7 @@ static void apply(void) {
     g_set.aniso = combo_get(c_aniso);
     g_set.ssaa = combo_get(c_aa);
     g_set.sharpen = combo_get(c_sharp);
+    g_set.ppl = checked(c_ppl);
     g_set.fov[1] = combo_get(c_fov169), g_set.fov[0] = combo_get(c_fov43);
     g_set.border = checked(c_border);
     g_set.hd_textures = checked(c_hd);

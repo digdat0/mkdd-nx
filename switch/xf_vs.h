@@ -5,6 +5,64 @@
  * a_ids.x == 0xFFFFFFFF were transformed on the CPU and pass through. */
 #pragma once
 
+/* The XF buffer's readers and the lighting of one colour channel: the vertex shader below, and the
+ * TEV fragment shaders with PER-PIXEL LIGHTING (switch/tev_gen.c g_tev_ppl) run the same functions. */
+#define XF_LIGHT_GLSL \
+    "uvec4 T(uint i) { return u_xf[i]; }\n" \
+    "vec4 F(uint i) { return uintBitsToFloat(T(i)); }\n" \
+    "vec4 rgba8(uint v) { return vec4(float(v >> 24), float((v >> 16) & 255u), float((v >> 8) & 255u), float(v & 255u)) / 255.0; }\n" \
+    "vec3 nrm3(vec3 v) { float l2 = dot(v, v); return l2 > 0.0 ? v * (1.0 / sqrt(l2)) : v; }\n" \
+    "vec4 q8(vec4 x) { return floor(x * 255.0 + 0.5) / 255.0; }\n" \
+    "vec4 lit_part(uvec4 p, uint lb, vec3 pos, vec3 n, vec4 vcol, bool hv) {\n" \
+    "    uint ctrl = p.x;\n" \
+    "    vec4 acc = (((ctrl >> 6) & 1u) != 0u && hv) ? vcol : rgba8(p.z);\n" \
+    "    uint mask = ((ctrl >> 2) & 15u) | (((ctrl >> 11) & 15u) << 4);\n" \
+    "    uint dfn = (ctrl >> 7) & 3u, afn = (ctrl >> 9) & 3u;\n" \
+    "    for (uint l = 0u; l < 8u; l++) {\n" \
+    "        if ((mask & (1u << l)) == 0u) continue;\n" \
+    "        uint b = lb + 5u * l;\n" \
+    "        vec4 col = rgba8(T(b).x);\n" \
+    "        vec3 cs = F(b + 1u).xyz, ds = F(b + 2u).xyz, lp = F(b + 3u).xyz, ld = F(b + 4u).xyz;\n" \
+    "        vec3 tl = lp - pos, dir;\n" \
+    "        float attn;\n" \
+    "        if (afn == 1u) {\n" \
+    "            vec3 k = ds;\n" \
+    "            if (dfn != 0u) { float l2 = dot(ds, ds); k = ds * (l2 > 0.0 ? 1.0 / sqrt(l2) : 1.0); }\n" \
+    "            dir = nrm3(tl);\n" \
+    "            float a = dot(n, dir) >= 0.0 ? max(dot(n, ld), 0.0) : 0.0;\n" \
+    "            float num = max(cs.x + cs.y * a + cs.z * a * a, 0.0);\n" \
+    "            float den = k.x + k.y * a + k.z * a * a;\n" \
+    "            attn = den != 0.0 ? num / den : 0.0;\n" \
+    "        } else if (afn == 3u) {\n" \
+    "            float d2 = dot(tl, tl), d = sqrt(d2);\n" \
+    "            dir = d > 0.0 ? tl * (1.0 / d) : tl;\n" \
+    "            float cc = max(dot(dir, ld), 0.0);\n" \
+    "            float num = max(cs.x + cs.y * cc + cs.z * cc * cc, 0.0);\n" \
+    "            float den = ds.x + ds.y * d + ds.z * d2;\n" \
+    "            attn = den != 0.0 ? num / den : 0.0;\n" \
+    "        } else {\n" \
+    "            dir = nrm3(tl);\n" \
+    "            if (dot(dir, dir) == 0.0) dir = n;\n" \
+    "            attn = 1.0;\n" \
+    "        }\n" \
+    "        float ndl = dot(dir, n);\n" \
+    "        float diff = dfn == 0u ? 1.0 : dfn == 1u ? ndl : max(ndl, 0.0);\n" \
+    "        vec4 x = (attn * diff * 255.0) * col;\n" \
+    "        acc += sign(x) * floor(abs(x) + 0.5) / 255.0;\n" \
+    "    }\n" \
+    "    return clamp(acc, 0.0, 1.0);\n" \
+    "}\n" \
+    "vec4 channel(uint rec, uint ch, uint chans, uint lb, vec3 view, vec3 vn, vec4 vcol, bool hv) {\n" \
+    "    if (ch >= max(chans, 1u)) return vec4(0.0);\n" \
+    "    uvec4 pc = T(rec + 4u + 2u * ch), pa = T(rec + 5u + 2u * ch);\n" \
+    "    vec4 mc = ((pc.x & 1u) != 0u && hv) ? vcol : rgba8(pc.y);\n" \
+    "    vec4 ma = ((pa.x & 1u) != 0u && hv) ? vcol : rgba8(pa.y);\n" \
+    "    vec4 o;\n" \
+    "    o.rgb = ((pc.x >> 1) & 1u) != 0u ? lit_part(pc, lb, view, vn, vcol, hv).rgb * mc.rgb : mc.rgb;\n" \
+    "    o.a = ((pa.x >> 1) & 1u) != 0u ? lit_part(pa, lb, view, vn, vcol, hv).a * ma.a : ma.a;\n" \
+    "    return o;\n" \
+    "}\n"
+
 __attribute__((unused)) static const char *XF_VS =
     "#version 320 es\n"
     "precision highp float;\n"
@@ -30,60 +88,11 @@ __attribute__((unused)) static const char *XF_VS =
     "layout(location=3) out vec4 v_uv23; layout(location=4) out vec4 v_uv45; layout(location=5) out vec4 v_uv67;\n"
     /* q of each texture coordinate: projected (STQ) texgens are divided per pixel (shaders_glsl.h pq) */
     "layout(location=6) out vec4 v_q0123; layout(location=7) out vec4 v_q4567;\n"
-    "uvec4 T(uint i) { return u_xf[i]; }\n"
-    "vec4 F(uint i) { return uintBitsToFloat(T(i)); }\n"
-    "vec4 rgba8(uint v) { return vec4(float(v >> 24), float((v >> 16) & 255u), float((v >> 8) & 255u), float(v & 255u)) / 255.0; }\n"
-    "vec3 nrm3(vec3 v) { float l2 = dot(v, v); return l2 > 0.0 ? v * (1.0 / sqrt(l2)) : v; }\n"
-    "vec4 q8(vec4 x) { return floor(x * 255.0 + 0.5) / 255.0; }\n"
-    "vec4 lit_part(uvec4 p, uint lb, vec3 pos, vec3 n, vec4 vcol, bool hv) {\n"
-    "    uint ctrl = p.x;\n"
-    "    vec4 acc = (((ctrl >> 6) & 1u) != 0u && hv) ? vcol : rgba8(p.z);\n"
-    "    uint mask = ((ctrl >> 2) & 15u) | (((ctrl >> 11) & 15u) << 4);\n"
-    "    uint dfn = (ctrl >> 7) & 3u, afn = (ctrl >> 9) & 3u;\n"
-    "    for (uint l = 0u; l < 8u; l++) {\n"
-    "        if ((mask & (1u << l)) == 0u) continue;\n"
-    "        uint b = lb + 5u * l;\n"
-    "        vec4 col = rgba8(T(b).x);\n"
-    "        vec3 cs = F(b + 1u).xyz, ds = F(b + 2u).xyz, lp = F(b + 3u).xyz, ld = F(b + 4u).xyz;\n"
-    "        vec3 tl = lp - pos, dir;\n"
-    "        float attn;\n"
-    "        if (afn == 1u) {\n"
-    "            vec3 k = ds;\n"
-    "            if (dfn != 0u) { float l2 = dot(ds, ds); k = ds * (l2 > 0.0 ? 1.0 / sqrt(l2) : 1.0); }\n"
-    "            dir = nrm3(tl);\n"
-    "            float a = dot(n, dir) >= 0.0 ? max(dot(n, ld), 0.0) : 0.0;\n"
-    "            float num = max(cs.x + cs.y * a + cs.z * a * a, 0.0);\n"
-    "            float den = k.x + k.y * a + k.z * a * a;\n"
-    "            attn = den != 0.0 ? num / den : 0.0;\n"
-    "        } else if (afn == 3u) {\n"
-    "            float d2 = dot(tl, tl), d = sqrt(d2);\n"
-    "            dir = d > 0.0 ? tl * (1.0 / d) : tl;\n"
-    "            float cc = max(dot(dir, ld), 0.0);\n"
-    "            float num = max(cs.x + cs.y * cc + cs.z * cc * cc, 0.0);\n"
-    "            float den = ds.x + ds.y * d + ds.z * d2;\n"
-    "            attn = den != 0.0 ? num / den : 0.0;\n"
-    "        } else {\n"
-    "            dir = nrm3(tl);\n"
-    "            if (dot(dir, dir) == 0.0) dir = n;\n"
-    "            attn = 1.0;\n"
-    "        }\n"
-    "        float ndl = dot(dir, n);\n"
-    "        float diff = dfn == 0u ? 1.0 : dfn == 1u ? ndl : max(ndl, 0.0);\n"
-    "        vec4 x = (attn * diff * 255.0) * col;\n"
-    "        acc += sign(x) * floor(abs(x) + 0.5) / 255.0;\n"
-    "    }\n"
-    "    return clamp(acc, 0.0, 1.0);\n"
-    "}\n"
-    "vec4 channel(uint rec, uint ch, uint chans, uint lb, vec3 view, vec3 vn, vec4 vcol, bool hv) {\n"
-    "    if (ch >= max(chans, 1u)) return vec4(0.0);\n"
-    "    uvec4 pc = T(rec + 4u + 2u * ch), pa = T(rec + 5u + 2u * ch);\n"
-    "    vec4 mc = ((pc.x & 1u) != 0u && hv) ? vcol : rgba8(pc.y);\n"
-    "    vec4 ma = ((pa.x & 1u) != 0u && hv) ? vcol : rgba8(pa.y);\n"
-    "    vec4 o;\n"
-    "    o.rgb = ((pc.x >> 1) & 1u) != 0u ? lit_part(pc, lb, view, vn, vcol, hv).rgb * mc.rgb : mc.rgb;\n"
-    "    o.a = ((pa.x >> 1) & 1u) != 0u ? lit_part(pa, lb, view, vn, vcol, hv).a * ma.a : ma.a;\n"
-    "    return o;\n"
-    "}\n"
+    /* per-pixel lighting's inputs: view-space position and normal, the vertex colours, the record
+     * (0xFFFFFFFF: transformed on the CPU, lit already) */
+    "layout(location=8) out vec3 v_view; layout(location=9) out vec3 v_vn; layout(location=10) out vec4 v_rc0;"
+    "layout(location=11) out vec4 v_rc1; layout(location=12) flat out uint v_lrec;\n"
+    XF_LIGHT_GLSL
     /* (s, t, q): q is divided out per pixel (the TEV shaders), as on the GameCube and in Dolphin. A
      * per-vertex divide bends projected coordinates at every triangle edge: light and dark creases
      * in the characters' environment maps (Koopa at character select, Lakitu at the start lights). */
@@ -111,6 +120,7 @@ __attribute__((unused)) static const char *XF_VS =
     "        cp = u_mirror.x != 0.0 ? vec4(0.0, 0.0, 2.0, 1.0) : a_pos;\n"
     "        v_c0 = a_c0; v_c1 = a_c1; v_uv01 = a_uv01; v_uv23 = a_uv23; v_uv45 = a_uv45; v_uv67 = a_uv67;\n"
     "        v_q0123 = vec4(1.0); v_q4567 = vec4(1.0);\n"
+    "        v_view = vec3(0.0); v_vn = vec3(0.0, 0.0, 1.0); v_rc0 = a_c0; v_rc1 = a_c1; v_lrec = 0xFFFFFFFFu;\n"
     "    } else {\n"
     "        uint rec = a_ids.x & 0x0FFFFFFFu, m = a_ids.y;\n"
     "        uint tms[8] = uint[8](0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u);\n"
@@ -142,6 +152,7 @@ __attribute__((unused)) static const char *XF_VS =
     "            float side = (a_ids.x & 0x20000000u) != 0u ? -1.0 : (a_ids.x & 0x10000000u) != 0u ? 1.0 : 0.0;\n"
     "            cp.x = cp.x * (1.0 - u_squeeze) + side * u_squeeze * cp.w;\n"
     "        }\n"
+    "        v_view = view; v_vn = vn; v_rc0 = a_c0; v_rc1 = a_c1; v_lrec = rec;\n"
     "        v_c0 = q8(channel(rec, 0u, chans, r3.z, view, vn, a_c0, ((flags >> 5) & 1u) != 0u));\n"
     "        v_c1 = q8(channel(rec, 1u, chans, r3.z, view, vn, a_c1, ((flags >> 6) & 1u) != 0u));\n"
     "        vec2 src[8] = vec2[8](a_uv01.xy, a_uv01.zw, a_uv23.xy, a_uv23.zw, a_uv45.xy, a_uv45.zw, a_uv67.xy, a_uv67.zw);\n"
