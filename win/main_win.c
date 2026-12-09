@@ -69,6 +69,7 @@ typedef int SOCKET;
 #include "../switch/hdtex.h"
 #include "../switch/update.h"
 #include "../switch/mods_setup.h"
+#include "../switch/tev_gen.h"
 #include "../runtime/native.h"
 #include "../runtime/table.h"
 const char g_build_stamp[] = __DATE__ " " __TIME__;
@@ -457,8 +458,8 @@ void win_swap(void) {
     SDL_GL_SwapWindow(s_sdl_win);
 #endif
     static u64 last, period;
+    const u64 vi = 1000000000ull * 1001 / 60000; /* the game's frame, 59.94 Hz */
     if (!period) {
-        u64 vi = 1000000000ull * 1001 / 60000;
 #ifdef _WIN32
         /* The exact rate from the compositor (59.94 is 60000/1001); EnumDisplaySettings rounds it down to 59, and
          * holding the loop to 59 Hz made the game (59.94 frames a second) drop a frame about every second. Never
@@ -510,11 +511,22 @@ void win_swap(void) {
         }
     }
     last = now;
+    /* 120 / 180 / 240 Hz (and 119.88 ...): a whole number of refreshes per game frame, so the retrace
+     * is locked to every nth refresh, as a 60 Hz screen's to each one. On its own clock the game's
+     * frames landed on a 240 Hz screen 4 or 5 refreshes apart at random (uneven motion). */
+    u64 per = (vi + period / 2) / period;
+    u64 span = per * period;
+    bool whole = per >= 1 && per <= 8 && (span > vi ? span - vi : vi - span) < vi / 60; /* within ~1.7% */
     static bool locked;
-    bool lock = !s_free_vi && steady >= 60 && period > 16390000 && period < 16950000; /* 59-61 Hz */
-    if (lock != locked) rt_log("display: game retrace %s the screen's refresh", lock ? "locked to" : "on its own clock, not");
+    static u64 vi_last;
+    bool lock = !s_free_vi && steady >= 60 && whole && span > 16390000 && span < 16950000; /* 59-61 Hz game frames */
+    if (lock != locked) rt_log("display: game retrace %s the screen's refresh (every %u)", lock ? "locked to" : "on its own clock, not", (unsigned)per);
+    if (lock && !locked) vi_last = 0;
     locked = lock;
-    if (lock) sched_vi_host();
+    if (lock && (!vi_last || now - vi_last >= span - period / 2)) {
+        vi_last = now;
+        sched_vi_host();
+    }
 }
 
 /* ---- input: SDL2 controllers (pad_sdl.c) + the keyboard -> Switch button bits ---- */
@@ -1053,13 +1065,25 @@ static void game_thread(void *arg) {
 }
 
 /* The game's render scale: DOCKED RESOLUTION (the menu's TV setting); AUTO fits the window height */
-static float render_scale(int h) {
+static float render_scale(int w, int h) {
     if (g_set.docked_res == DOCKED_AUTO) {
         float s = floorf((float)h / 480.0f * 4.0f) / 4.0f;
+        /* ultrawide, or anti-aliasing: the 4:3 picture is stretched across the whole width, so it is
+         * rendered for the width as well (3440 x 1440: 5.25x, not 3x) */
+        if (g_set.wide && (g_set.ultra || g_set.ssaa)) {
+            float sw = floorf((float)w / 640.0f * 4.0f) / 4.0f;
+            if (sw > s) s = sw;
+        }
+        /* ANTI-ALIASING: supersampling, 1.5x or 2x a side more, shrunk to the window (render_gl.c), up to 8x */
+        if (g_set.ssaa) {
+            s = floorf(s * (g_set.ssaa == 1 ? 1.5f : 2.0f) * 4.0f) / 4.0f;
+            return s > 8.0f ? 8.0f : s;
+        }
         return s < 1.0f ? 1.0f : s > 4.0f ? 4.0f : s;
     }
-    static const float SCALE[] = {[DOCKED_NATIVE] = 1.0f, [DOCKED_2X] = 2.0f, [DOCKED_1_5X] = 1.5f, [DOCKED_3X] = 3.0f, [DOCKED_4X] = 4.0f};
-    return SCALE[g_set.docked_res];
+    static const float SCALE[] = {[DOCKED_NATIVE] = 1.0f, [DOCKED_2X] = 2.0f, [DOCKED_1_5X] = 1.5f, [DOCKED_3X] = 3.0f, [DOCKED_4X] = 4.0f,
+                                  [DOCKED_5X] = 5.0f, [DOCKED_6X] = 6.0f, [DOCKED_8X] = 8.0f};
+    return SCALE[g_set.docked_res <= DOCKED_8X ? g_set.docked_res : DOCKED_AUTO];
 }
 
 static unsigned subst_texture(unsigned id) { return id >= GX_SUBST_CHARPACK ? charpack_art_texture(id) : pause_art_texture(id); }
@@ -1247,6 +1271,7 @@ int main(int argc, char **argv) {
     screen("STARTING", NULL, 0.3f);
     if (!render_init()) fatal("GRAPHICS INIT FAILED", "SEE LOGS/MKDD.LOG");
     hdtex_open(HD_PATH);
+    g_tev_ppl = g_set.ppl; /* before the shader cache: its programs are built for this setting */
     render_shader_cache(CFG_DIR "/shaders.bin", shader_progress);
     if (!machine_boot(disc, &s_boot, err, sizeof err)) {
         rt_log("boot failed: %s", err);
@@ -1279,7 +1304,15 @@ int main(int argc, char **argv) {
         (void)menu_take_controllers(); /* (no controller screen on Windows) */
         if (menu_take_fullscreen()) toggle_fullscreen();
         bool title = m_read_be(0x803C9CE0u, 4) == 0, wide = g_set.wide && !title;
-        g_aspect_scale = wide ? 4.0f / 3.0f : 1.0f;
+        {   /* the camera widens to the screen's shape: 16:9 or ultrawide (the window size of the last loop) */
+            static int sw = 16, sh = 9;
+            int cw = 0, chh = 0;
+            gfx_size(&cw, &chh);
+            if (cw > 0 && chh > 0) sw = cw, sh = chh;
+            float shape = menu_wide_aspect(sw, sh);
+            render_set_wide_aspect(shape);
+            g_aspect_scale = wide ? shape / (4.0f / 3.0f) : 1.0f;
+        }
         render_set_backdrop(g_set.wide && title);
         static const float FOV_SCALE[5] = {1.0f, 1.15f, 1.3f, 1.45f, 2.0f};
         g_fov_scale = FOV_SCALE[g_set.fov[g_set.wide] % 5];
@@ -1303,6 +1336,8 @@ int main(int argc, char **argv) {
             g_kart_add[i][2] = (float)g_set.kart_add[i][2] * 0.017453293f;
         }
         render_set_hud43(wide);
+        render_set_sharpen((float)(g_set.sharpen % 4) / 3.0f);
+        g_tev_ppl = g_set.ppl;
         g_hud_wide = wide;
         render_set_hd(g_set.hd_textures);
         static const float ANISO[5] = {1, 2, 4, 8, 16};
@@ -1313,7 +1348,7 @@ int main(int argc, char **argv) {
         gfx_resize(ww, wh);
         int w, h;
         gfx_size(&w, &h);
-        float scale = render_scale(h);
+        float scale = render_scale(w, h);
         {
             static int last_w, last_h, last_scale;
             if (w != last_w || h != last_h || (int)(scale * 100) != last_scale) {

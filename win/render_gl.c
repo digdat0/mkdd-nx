@@ -28,6 +28,46 @@
 #include "../switch/tev_gen.h"
 #include "../switch/xf_vs.h"
 
+/* The picture to the screen on PC, for supersampling (ANTI-ALIASING, RENDER RESOLUTION over the screen's
+ * size) and SHARPEN. u_q.xy: a quarter of one screen pixel in texture units, u_q.z: sharpening. Each
+ * screen pixel averages a 4x4 grid of bilinear reads across its own area (16 taps: up to 8 texels a
+ * side are all covered); a screen pixel smaller than a texel reads once. Sharpening: the picture minus
+ * its blur one screen pixel round, held between the neighbours' lowest and highest (no halos). */
+static const char *BLIT_SS_FS =
+    "#version 320 es\n"
+    "precision highp float;\n"
+    "layout(binding=0) uniform sampler2D xfb;\n"
+    "layout(std140, binding=0) uniform Blit { vec3 u_adj; float u_dim; vec4 u_rect; vec4 u_q; };\n"
+    "layout(location=0) in vec2 v_uv;\n"
+    "out vec4 o_color;\n"
+    "vec3 px(vec2 uv) {\n"
+    "    vec2 d = u_q.xy * 4.0, ts = vec2(textureSize(xfb, 0));\n"
+    "    if (d.x * ts.x <= 1.25 && d.y * ts.y <= 1.25) return texture(xfb, uv).rgb;\n"
+    "    vec3 s = vec3(0.0);\n"
+    "    for (int j = 0; j < 4; j++)\n"
+    "        for (int i = 0; i < 4; i++) s += texture(xfb, uv + d * (vec2(float(i), float(j)) - 1.5) * 0.25).rgb;\n"
+    "    return s * 0.0625;\n"
+    "}\n"
+    "void main() {\n"
+    "    vec2 uv = u_rect.xy + v_uv * u_rect.zw, d = u_q.xy * 4.0;\n"
+    "    vec3 c = px(uv);\n"
+    "    if (u_q.z > 0.0) {\n"
+    "        vec3 a = px(uv + vec2(d.x, 0.0)), b = px(uv - vec2(d.x, 0.0)), e = px(uv + vec2(0.0, d.y)), f = px(uv - vec2(0.0, d.y));\n"
+    "        vec3 lo = min(c, min(min(a, b), min(e, f))), hi = max(c, max(max(a, b), max(e, f)));\n"
+    "        c = clamp(c + (c - (a + b + e + f) * 0.25) * (u_q.z * 1.5), lo, hi);\n"
+    "    }\n"
+    "    if (u_adj != vec3(1.0)) {\n"
+    "        c = pow(c, vec3(u_adj.x));\n"
+    "        c = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, u_adj.y);\n"
+    "        c = clamp((c - 0.5) * u_adj.z + 0.5, 0.0, 1.0);\n"
+    "    }\n"
+    "    o_color = vec4(c, 1.0);\n"
+    "}\n";
+/* SHARPEN (0 off .. 1 strong) and the shader for it and for supersampling (BLIT_SS_FS) */
+static float s_sharpen;
+static bool s_blit_ss_ok;
+void render_set_sharpen(float amount) { s_sharpen = amount < 0 ? 0 : amount > 1 ? 1 : amount; }
+
 #define NSLOT 3
 #define TEV_UNIFORM_SIZE 432
 #define MAX_COPIES 256
@@ -340,7 +380,7 @@ typedef struct { uint32_t id; uint16_t subst; uint8_t wrap_s, wrap_t, chans, hd,
 typedef struct { Shd fs; GLuint prog; uint64_t key; bool done, cached; } TevProg; /* cached: prog from glprog.bin */
 
 static struct {
-    Shd vs, fs_uber, vs_full, fs_copy, fs_copy_half, fs_copy_alpha, fs_blit, fs_blit_shrink, fs_deblock, fs_luma, fs_chroma, fs_mirror;
+    Shd vs, fs_uber, vs_full, fs_copy, fs_copy_half, fs_copy_alpha, fs_blit, fs_blit_shrink, fs_blit_ss, fs_deblock, fs_luma, fs_chroma, fs_mirror;
     Target mirror;
     uint32_t mirror_depth;
     GLuint mirror_fbo;
@@ -795,6 +835,8 @@ bool render_init(void) {
               shader_get(&R.fs_copy_alpha, true, COPY_HALF_ALPHA_FS, "copy-half-alpha") &&
               shader_get(&R.fs_blit, true, BLIT_FS, "blit") && shader_get(&R.fs_blit_shrink, true, BLIT_SHRINK_FS, "blit-shrink");
     if (!ok || !pair_prog(&R.vs, &R.fs_uber)) return false;
+    s_blit_ss_ok = shader_get(&R.fs_blit_ss, true, BLIT_SS_FS, "blit-ss");
+    if (!s_blit_ss_ok) rt_log("render: supersampling / sharpening shader failed: the plain picture");
     rt_log("render: fixed shaders ready in %.2f s", (double)(plat_now_ns() - t0) / 1e9);
     static const uint8_t white[4] = {255, 255, 255, 255};
     R.white = gfx_tex_upload(0, GFX_RGBA8, 1, 1, white);
@@ -1456,6 +1498,10 @@ static void tev_bytes(const TevState *t, uint8_t *b) {
     memcpy(b + 416, t->fog_color, 16);
 }
 
+/* the widescreen's shape: 16:9 or ultrawide; the 4:3 HUD squeeze follows it (0.25 at 16:9) */
+static float s_wide_aspect = 16.0f / 9.0f;
+static float hud_squeeze(void) { return 1.0f - (4.0f / 3.0f) / s_wide_aspect; }
+
 static void vs_params(float squeeze, float shift) {
     if (squeeze == R.squeeze && shift == R.shift_cur) return;
     R.squeeze = squeeze, R.shift_cur = shift;
@@ -1651,7 +1697,7 @@ bool render_update(float scale_in) {
         if (end > f->batches.len) end = f->batches.len;
         if (next < end) {
             bind_efb();
-            float sq = R.hud43 && k < ncopies && copies[k].xfb ? 0.25f : 0.0f;
+            float sq = R.hud43 && k < ncopies && copies[k].xfb ? hud_squeeze() : 0.0f;
             R.squeeze = -1; /* (the copy passes bound other blocks) */
             vs_params(sq, 0.0f);
             uint32_t cur_ub = ~0u;
@@ -1755,6 +1801,7 @@ bool render_update(float scale_in) {
 }
 
 void render_set_hud43(bool on) { R.hud43 = on; }
+void render_set_wide_aspect(float aspect) { s_wide_aspect = aspect > 1.4f && aspect < 4.0f ? aspect : 16.0f / 9.0f; }
 void render_set_backdrop(bool on) { R.backdrop = on; }
 void render_set_aniso(float level) {
     if (level > 16.0f) level = 16.0f;
@@ -1814,7 +1861,7 @@ uint64_t render_take_gpu_wait(void) { uint64_t v = R.gpu_wait_ns; R.gpu_wait_ns 
 
 void render_present(int w, int h, const float adj[3], bool wide) {
     float vw = (float)w, vh = (float)h;
-    float aspect = wide ? 16.0f / 9.0f : 4.0f / 3.0f;
+    float aspect = wide ? s_wide_aspect : 4.0f / 3.0f;
     if (vw / vh > aspect) vw = vh * aspect;
     else vh = vw / aspect;
     int vx = (int)(((float)w - vw) / 2), vy = (int)(((float)h - vh) / 2);
@@ -1862,9 +1909,11 @@ void render_present(int w, int h, const float adj[3], bool wide) {
     }
     pass_state(false);
     bool shrink = !D.out4 && (float)pw > vw && (float)ph > vh;
-    bind_shaders2(&R.vs_full, shrink ? &R.fs_blit_shrink : &R.fs_blit);
+    /* supersampled (larger than the screen on either side) or sharpened: BLIT_SS_FS */
+    bool ss = s_blit_ss_ok && ((float)pw > vw * 1.25f || (float)ph > vh * 1.25f || s_sharpen > 0);
+    bind_shaders2(&R.vs_full, ss ? &R.fs_blit_ss : shrink ? &R.fs_blit_shrink : &R.fs_blit);
     float u[12] = {gamma, adj[1], adj[2], 0.0f, (float)px / tw, (float)py / th_, (float)pw / tw, (float)ph / th_,
-                   0.25f * (float)pw / (tw * vw), 0.25f * (float)ph / (th_ * vh), 0, 0};
+                   0.25f * (float)pw / (tw * vw), 0.25f * (float)ph / (th_ * vh), ss ? s_sharpen : 0, 0};
     if (!ubo_put(FS_UBO, u, sizeof u)) return;
     unit_bind(0, th(pic, smp_id(0, 0, 1)));
     set_viewport((float)vx, (float)vy, vw, vh);
