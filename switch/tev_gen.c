@@ -96,6 +96,12 @@ size_t tev_gen_fs(const TevState *t, char *dst, size_t cap) {
            "layout(location=3) in vec4 v_uv23; layout(location=4) in vec4 v_uv45; layout(location=5) in vec4 v_uv67;\n"
            "out vec4 o_color;\n"
            "uint u8v(float x) { return uint(round(clamp(x, 0.0, 1.0) * 255.0)); }\n"
+           /* the hardware's 8-bit view of a value: inputs a, b, c and the last stage's output keep
+            * the low 8 bits (wrap, as Dolphin), so a stage computing 0 - x gives 256 - x: the
+            * geysers' water columns on Dino Dino Jungle are drawn with alpha = 0 - C0.a * tex.a */
+           "vec3 w8(vec3 v) { return mod(round(v * 255.0), 256.0) / 255.0; }\n"
+           "float w8(float v) { return mod(round(v * 255.0), 256.0) / 255.0; }\n"
+           "vec4 w8(vec4 v) { return mod(round(v * 255.0), 256.0) / 255.0; }\n"
            "void main() {\n"
            "vec4 R0 = tev.regs[0], R1 = tev.regs[1], R2 = tev.regs[2], R3 = tev.regs[3];\n"
            "vec4 tx, ras, kc; float ka; vec3 ca, cb, cc, cd, col; float aa, ab, ac, ad, alpha;\n");
@@ -115,7 +121,7 @@ size_t tev_gen_fs(const TevState *t, char *dst, size_t cap) {
         konst_expr((ksel >> 8) & 31, kexpr, sizeof kexpr);
         out(b, "ka = (%s).a;\n", kexpr);
         /* colour */
-        out(b, "ca = clamp(%s, 0.0, 1.0); cb = clamp(%s, 0.0, 1.0); cc = clamp(%s, 0.0, 1.0); cd = %s;\n",
+        out(b, "ca = w8(%s); cb = w8(%s); cc = w8(%s); cd = %s;\n",
             CIN[(cenv >> 12) & 15], CIN[(cenv >> 8) & 15], CIN[(cenv >> 4) & 15], CIN[cenv & 15]);
         if (bitsu(cenv, 16, 2) == 3) {
             uint32_t mode = (bitsu(cenv, 20, 2) << 1) | bitsu(cenv, 18, 1);
@@ -138,7 +144,7 @@ size_t tev_gen_fs(const TevState *t, char *dst, size_t cap) {
             out(b, "\n");
         }
         /* alpha */
-        out(b, "aa = clamp(%s, 0.0, 1.0); ab = clamp(%s, 0.0, 1.0); ac = clamp(%s, 0.0, 1.0); ad = %s;\n",
+        out(b, "aa = w8(%s); ab = w8(%s); ac = w8(%s); ad = %s;\n",
             AIN[(aenv >> 13) & 7], AIN[(aenv >> 10) & 7], AIN[(aenv >> 7) & 7], AIN[(aenv >> 4) & 7]);
         if (bitsu(aenv, 16, 2) == 3) {
             uint32_t mode = (bitsu(aenv, 20, 2) << 1) | bitsu(aenv, 18, 1);
@@ -158,7 +164,7 @@ size_t tev_gen_fs(const TevState *t, char *dst, size_t cap) {
         uint32_t dc = (cenv >> 22) & 3, da = (aenv >> 22) & 3;
         out(b, "R%u.rgb = col; R%u.a = alpha;\n", dc, da);
     }
-    out(b, "vec4 res = clamp(R0, 0.0, 1.0);\n");
+    out(b, "vec4 res = w8(R0);\n");
     uint32_t f0 = (acr >> 16) & 7, f1 = (acr >> 19) & 7, logic = (acr >> 22) & 3;
     bool always = (logic == 0 && f0 == 7 && f1 == 7) || (logic == 1 && (f0 == 7 || f1 == 7));
     if (!always) {
