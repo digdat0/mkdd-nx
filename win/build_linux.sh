@@ -18,7 +18,7 @@ OUT=$ROOT/build-linux
 OBJ=$HOME/mkdd-linux/obj
 cd "$HERE"
 mkdir -p "$OUT" "$OBJ" "$HOME/mkdd-linux/version"
-VER=$(sed -n 's/^set(MKDD_VERSION "\(.*\)")/\1/p' ../switch/CMakeLists.txt)
+VER=$(tr -d '\r' < ../switch/CMakeLists.txt | sed -n 's/^set(MKDD_VERSION "\(.*\)")/\1/p') # (a Windows checkout has CRLF)
 VH=$HOME/mkdd-linux/version/mkdd_version.h
 LINE="#define MKDD_VERSION \"$VER\""
 [ "$(cat "$VH" 2>/dev/null)" = "$LINE" ] || echo "$LINE" > "$VH"

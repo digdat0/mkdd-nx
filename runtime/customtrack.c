@@ -538,6 +538,13 @@ uint64_t i_loadCourseData__6ResMgrF9ECourseIDQ26ResMgr11CourseOrder(Ctx *c, uint
     }
     if (code != CT_NONE) rt_log("tracks: course 0x%x asked (mode %u, stage %d): playing %s on 0x%x", (unsigned)id, (unsigned)ld32(c, M, RACE_INFO + 8),
                                 (int16_t)ld16(c, M, RACE_INFO + 0x26), ct_name(code), (unsigned)ctx_gpr(c, 3));
+    /* FULL DETAIL (rt.h g_split_objects): the course select asks for order 1 with 2 or more screens
+     * (gRaceInfo +0x22 >= 2), and ResMgr::loadCourseTask then loads Course/<name>L.arc, the
+     * lower-detail copy (Dino Dino Jungle's has no cave crystals), instead of <name>.arc (order 2). */
+    if (g_split_objects && (uint32_t)a1 == 1) {
+        rt_log("split objects: course %#x, the full-detail archive instead of the split screen's L copy", (unsigned)ctx_gpr(c, 3));
+        ctx_set_gpr(c, 4, 2);
+    }
     ctx_call_orig(c, g_native_addr[NAT_loadCourseData__6ResMgrF9ECourseIDQ26ResMgr11CourseOrder]);
     return 0;
 }

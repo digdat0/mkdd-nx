@@ -24,7 +24,8 @@ extern volatile int g_ct_mode, g_ct_single, g_ct_cup;
 extern volatile int g_ct_row;
 
 /* CUSTOM's pages (ctpick.c reads the pads, switch/menu.c menu_ct_pick draws them over the game's page) */
-enum { CP_NONE, CP_GRID, CP_CUPS, CP_ACT, CP_DEL, CP_EDIT, CP_KEYS };
+enum { CP_NONE, CP_GRID, CP_CUPS, CP_ACT, CP_DEL, CP_EDIT, CP_KEYS, CP_END };
+#define CP_END_N 4                     /* CP_END, a single race's end: RACE AGAIN, CHOOSE COURSE, WATCH REPLAY, QUIT TO TITLE */
 #define CP_GRID_COLS 5                 /* the course tiles per row */
 #define CP_NAME_MAX 18                 /* a cup's name, letters at most */
 #define CP_KEYS_ROWS 5                 /* the name keyboard: 4 rows of 10 keys, then SPACE / DELETE / OK */

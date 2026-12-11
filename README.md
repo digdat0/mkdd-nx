@@ -21,6 +21,7 @@ Note: This is an AI assisted project.
 **Gameplay**
 
 - **Trick Style:** a new mode on the mode page (1 or 2 players): 2-minute trick battles against CPUs on 16 original tracks in 4 cups, one track or a whole cup, scored on tricks, combos and signature tricks. Built on your machine from your own disc, nothing from the game in the download. See [Tricks](https://github.com/digdat0/mkdd-nx/wiki/Tricks#trick-style-tracks-and-cups).
+- **Single Race and Custom Cup:** one race on any course, or a four-race cup you put together, with the game's courses or community-made ones. See [Custom tracks and cups](#custom-tracks-and-cups).
 - **Tricks:** hold the D-pad in the air to flip and spin, double-tap for specials, rider tricks and poses on JUMP; landings are graded and a straight one boosts. See [Tricks](https://github.com/digdat0/mkdd-nx/wiki/Tricks).
 - **Drafting:** a slipstream boost behind other karts.
 - **Single player battles** against three CPUs on the game's 6 arenas and MKDD Plus's 24. See [Battle mode](#battle-mode).
@@ -32,6 +33,7 @@ Note: This is an AI assisted project.
 **Players and controls**
 
 - Up to 4 players, side-by-side split screen for two.
+- **Full detail** split screen (**Multiplayer > Full detail**, off by default): the single player courses and objects with 2 to 4 players.
 - Each player gets their own camera and button mapping.
 - Button remapping, single sideways Joy-Cons, GameCube controllers, rumble.
 
@@ -44,7 +46,8 @@ Note: This is an AI assisted project.
 **Graphics**
 
 - Close to 60 fps at stock Switch clocks.
-- True 16:9: a wider camera, not a stretch.
+- True 16:9: a wider camera, not a stretch. 21:9 and 32:9 ultrawide on Windows and Linux.
+- Windows and Linux: render resolution up to 8x, supersampling anti-aliasing, sharpening, and even frame pacing on 120, 180 and 240 Hz screens.
 - Up to 4x resolution docked and 3x handheld, with an Auto mode that keeps the frame rate.
 - Anisotropic filtering and colour options.
 - Race HUD styles: Classic, Modern and Dashboard (speed dial and rear-view mirror), MPH or KMH, every piece can be hidden.
@@ -69,7 +72,7 @@ You can have up to 256 characters and 128 karts, so from the above you should be
 
 **Resolution details**
 
-- **Handheld (1280×720):** Auto renders at 1.5× (960×720) and steps down when needed; 2× and 3× are fixed (3× needs an overclock for 60 fps).
+- **Handheld (1280×720):** Auto renders at 1.5× (960×720) and steps down when needed; 2× and 3× are fixed (3× runs at about 50 to 60 fps at stock clocks, depending on the course).
 - **Docked (1080p):** Auto renders at 2× (1280×960) and steps down when needed; 3× and 4× are fixed (4× holds about 60 fps with one player).
 
 ## Getting started
@@ -235,9 +238,9 @@ MKDD-NX, and all of them must be on the same Wi-Fi network.
 
 - Each player picks their own character pair and kart (the original game hands them out at random),
   through AdolescentSeagull's LAN Character/Kart Selection, built in: use a clean disc image, not one
-  with that patch applied.
-- **Standard game only:** level pack OFF. Retro Track Grand Prix and its Baby Mode / Classic can't
-  (their LAN mode runs code the app doesn't have), and MKDD Plus hasn't been tested.
+  with that patch applied. Retro Track Grand Prix uses its own newer version of that selection.
+- **Standard game or Retro Track Grand Prix** (including Baby Mode and Classic), the same level pack
+  on every console. MKDD Plus hasn't been tested.
 - From the first Wi-Fi mode screen until the app restarts, the port's gameplay changes (cheats,
   laps, any kart, single player battle CPUs) are off on every console, so all of them play the
   same race.
@@ -248,6 +251,25 @@ MKDD-NX, and all of them must be on the same Wi-Fi network.
 
 Setup and troubleshooting: [LAN Play wiki page](https://github.com/digdat0/mkdd-nx/wiki/LAN-Play).
 
+## Custom tracks and cups
+
+The mode page has two extra rows: **Single Race** (one race against CPUs on any course) and
+**Custom Cup** (a four-race Grand Prix you put together). Both work with the game's 16 courses as they are; no custom tracks are included.
+
+After a one player Single Race you can **Race Again**, **Choose Course**, **Watch Replay** or **Quit to Title**.
+
+To add custom tracks:
+
+1. Download custom race tracks from [GameBanana](https://gamebanana.com/mods/games/6555) or the
+   [MKDD wiki](https://mkdd.org/): the MKDD Patcher layout, with a `trackinfo.ini` and a `track.arc`.
+2. **Unzip them on a computer** and copy each track's folder into `mods/tracks/` (on the SD card:
+   `switch/MKDD-NX/mods/tracks/`).
+3. Start the game again, then pick **Single Race** or **Custom Cup**.
+
+Both rows are for the standard game in English only (**Mods > Level pack** OFF), not in LAN play. Battle arenas are
+skipped. Folder layout, cups and troubleshooting:
+[wiki: Custom Tracks](https://github.com/digdat0/mkdd-nx/wiki/Custom-Tracks).
+
 ## Mods
 
 None of these are included: get each one from its own page. They live in `mods/` next to the `.nro`,
@@ -255,6 +277,7 @@ and your disc image is never changed. Step-by-step instructions are on the wiki.
 
 | Mod | What you get | On the SD card | Instructions |
 |---|---|---|---|
+| Custom race tracks from [GameBanana](https://gamebanana.com/mods/games/6555) and the [MKDD wiki](https://mkdd.org/) | Single Race and Custom Cup (standard game) | `mods/tracks/`, unzipped | [wiki: Custom Tracks](https://github.com/digdat0/mkdd-nx/wiki/Custom-Tracks) |
 | [MKDD Plus](https://mkdd.org/wiki/Mario_Kart:_Double_Dash!!_Plus) 3.3 NTSC | extra cups, courses and 24 battle arenas | `mods/plus/files`, `sys` | [wiki: MKDD Plus](https://github.com/digdat0/mkdd-nx/wiki/MKDD-Plus) |
 | [MKDD Plus Expansion Pack](https://mkdd.org/wiki/Mario_Kart:_Double_Dash!!_Plus) | Plus's track music in stereo (Plus only, about 720 MB; **Mods > Stereo Music**, on by default) | the download's `files` folder in `mods/audio/` | [wiki: Stereo Music](https://github.com/digdat0/mkdd-nx/wiki/Stereo-Music) |
 | [Retro Track Grand Prix](https://gamebanana.com/mods/594415) 2.1 (`mario_kart_double_dash_rtgp_2_1.zip`) | retro cups and courses | `mods/MKDD RTGP 2.1 Update.xdelta`, installed on the Switch at the next start | [wiki: Retro Track Grand Prix](https://github.com/digdat0/mkdd-nx/wiki/Retro-Track-Grand-Prix) |

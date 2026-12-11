@@ -7,6 +7,7 @@
  * same Tev uniform block, so a specialised program is a drop-in replacement for the uber shader.
  * Semantics follow TEV_FS line by line. Pure C (no renderer calls) so the PC build can test it. */
 #include "tev_gen.h"
+#include "shaders_glsl.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -72,6 +73,17 @@ static void bias_scale(Buf *b, const char *T, const char *dst, uint32_t env) {
     else out(b, "%s = clamp(%s, -1024.0 / 255.0, 1023.0 / 255.0);", dst, dst);
 }
 
+/* The hardware's 8-bit view of a TEV value: inputs a, b, c and the last stage's output keep the low
+ * 8 bits (wrap, as Dolphin), so a stage computing 0 - x gives 256 - x (the water columns of Dino
+ * Dino Jungle's geysers: alpha = 0 - C0.a * tex.a). Only a register can hold a value outside 0..1,
+ * and only until a clamping stage writes it, so everything else is used as it is. The half step
+ * keeps a rounding error just below 0 from wrapping to 255. */
+static const char *wrapped(char *o, size_t n, const char *e, bool ranged) {
+    if (ranged) return e;
+    snprintf(o, n, "(fract((%s) * (255.0 / 256.0) + 0.5 / 256.0) * (256.0 / 255.0) - 0.5 / 255.0)", e);
+    return o;
+}
+
 static const char *cmp_op(uint32_t f) {
     static const char *ops[8] = {"false", "<", "==", "<=", ">", "!=", ">=", "true"};
     return ops[f & 7];
@@ -86,6 +98,8 @@ size_t tev_gen_fs(const TevState *t, char *dst, size_t cap) {
     Buf B = {dst, cap, 0}, *b = &B;
     unsigned n = t->params[0] > 16 ? 16 : t->params[0];
     uint32_t swap = t->params[2], acr = t->params[1];
+    bool anyproj = false;
+    for (unsigned s = 0; s < n; s++) anyproj |= (t->stages[s][2] >> 12) & 1;
     out(b, "#version 320 es\nprecision highp float;\nprecision highp int;\n"
            "layout(std140, binding=0) uniform Tev { uvec4 stages[16]; vec4 regs[4]; vec4 konst[4]; uvec4 params; vec4 fog; vec4 fog_color; } tev;\n"
            "layout(binding=0) uniform sampler2D tex0; layout(binding=1) uniform sampler2D tex1;\n"
@@ -95,18 +109,27 @@ size_t tev_gen_fs(const TevState *t, char *dst, size_t cap) {
            "layout(location=0) in vec4 v_c0; layout(location=1) in vec4 v_c1; layout(location=2) in vec4 v_uv01;"
            "layout(location=3) in vec4 v_uv23; layout(location=4) in vec4 v_uv45; layout(location=5) in vec4 v_uv67;\n"
            "out vec4 o_color;\n"
-           "uint u8v(float x) { return uint(round(clamp(x, 0.0, 1.0) * 255.0)); }\n"
+           "uint u8v(float x) { return uint(round(clamp(x, 0.0, 1.0) * 255.0)); }\n");
+    /* projected texture coordinates: only the draws that have them pay for the divide */
+    if (anyproj) out(b, "layout(location=6) in vec4 v_q0123; layout(location=7) in vec4 v_q4567;\n" PQ_GLSL);
+    out(b,
            "void main() {\n"
            "vec4 R0 = tev.regs[0], R1 = tev.regs[1], R2 = tev.regs[2], R3 = tev.regs[3];\n"
            "vec4 tx, ras, kc; float ka; vec3 ca, cb, cc, cd, col; float aa, ab, ac, ad, alpha;\n");
     static const char *uvn[4] = {"v_uv01", "v_uv23", "v_uv45", "v_uv67"};
+    bool rgb_in[4] = {false}, a_in[4] = {false}; /* register known to be within 0..1 */
     for (unsigned s = 0; s < n; s++) {
         uint32_t cenv = t->stages[s][0], aenv = t->stages[s][1], order = t->stages[s][2], ksel = t->stages[s][3];
         uint32_t map = order & 7, tc = (order >> 4) & 7, en = (order >> 7) & 1, chan = (order >> 8) & 7;
         char sw[6], kexpr[64];
         out(b, "// stage %u\n", s);
         swizzle(swap, (aenv >> 2) & 3, sw);
-        if (en) out(b, "tx = texture(tex%u, %s.%s)%s;", map, uvn[tc >> 1], tc & 1 ? "zw" : "xy", sw);
+        if (en && !((order >> 12) & 1)) out(b, "tx = texture(tex%u, %s.%s)%s;", map, uvn[tc >> 1], tc & 1 ? "zw" : "xy", sw);
+        else if (en) {
+            char q[16];
+            snprintf(q, sizeof q, "v_q%s.%c", tc < 4 ? "0123" : "4567", "xyzw"[tc & 3]);
+            out(b, "tx = sproj(tex%u, pq(%s.%s, %s), %s)%s;", map, uvn[tc >> 1], tc & 1 ? "zw" : "xy", q, q, sw);
+        }
         else out(b, "tx = vec4(1.0);");
         swizzle(swap, aenv & 3, sw);
         out(b, "ras = %s%s;", chan == 0 ? "v_c0" : chan == 1 ? "v_c1" : "vec4(0.0)", chan <= 1 ? sw : "");
@@ -115,8 +138,12 @@ size_t tev_gen_fs(const TevState *t, char *dst, size_t cap) {
         konst_expr((ksel >> 8) & 31, kexpr, sizeof kexpr);
         out(b, "ka = (%s).a;\n", kexpr);
         /* colour */
-        out(b, "ca = clamp(%s, 0.0, 1.0); cb = clamp(%s, 0.0, 1.0); cc = clamp(%s, 0.0, 1.0); cd = %s;\n",
-            CIN[(cenv >> 12) & 15], CIN[(cenv >> 8) & 15], CIN[(cenv >> 4) & 15], CIN[cenv & 15]);
+        char w[3][160];
+        uint32_t ci[3] = {(cenv >> 12) & 15, (cenv >> 8) & 15, (cenv >> 4) & 15};
+        const char *ce[3];
+        for (int k = 0; k < 3; k++)
+            ce[k] = wrapped(w[k], sizeof w[k], CIN[ci[k]], ci[k] >= 8 || (ci[k] & 1 ? a_in : rgb_in)[ci[k] >> 1]);
+        out(b, "ca = %s; cb = %s; cc = %s; cd = %s;\n", ce[0], ce[1], ce[2], CIN[cenv & 15]);
         if (bitsu(cenv, 16, 2) == 3) {
             uint32_t mode = (bitsu(cenv, 20, 2) << 1) | bitsu(cenv, 18, 1);
             if ((mode >> 1) == 3) {
@@ -138,8 +165,10 @@ size_t tev_gen_fs(const TevState *t, char *dst, size_t cap) {
             out(b, "\n");
         }
         /* alpha */
-        out(b, "aa = clamp(%s, 0.0, 1.0); ab = clamp(%s, 0.0, 1.0); ac = clamp(%s, 0.0, 1.0); ad = %s;\n",
-            AIN[(aenv >> 13) & 7], AIN[(aenv >> 10) & 7], AIN[(aenv >> 7) & 7], AIN[(aenv >> 4) & 7]);
+        uint32_t ai[3] = {(aenv >> 13) & 7, (aenv >> 10) & 7, (aenv >> 7) & 7};
+        const char *ae[3];
+        for (int k = 0; k < 3; k++) ae[k] = wrapped(w[k], sizeof w[k], AIN[ai[k]], ai[k] >= 4 || a_in[ai[k]]);
+        out(b, "aa = %s; ab = %s; ac = %s; ad = %s;\n", ae[0], ae[1], ae[2], AIN[(aenv >> 4) & 7]);
         if (bitsu(aenv, 16, 2) == 3) {
             uint32_t mode = (bitsu(aenv, 20, 2) << 1) | bitsu(aenv, 18, 1);
             const char *op = mode & 1 ? "==" : ">";
@@ -157,8 +186,12 @@ size_t tev_gen_fs(const TevState *t, char *dst, size_t cap) {
         }
         uint32_t dc = (cenv >> 22) & 3, da = (aenv >> 22) & 3;
         out(b, "R%u.rgb = col; R%u.a = alpha;\n", dc, da);
+        /* compare stages always clamp their result */
+        rgb_in[dc] = bitsu(cenv, 19, 1) || bitsu(cenv, 16, 2) == 3;
+        a_in[da] = bitsu(aenv, 19, 1) || bitsu(aenv, 16, 2) == 3;
     }
-    out(b, "vec4 res = clamp(R0, 0.0, 1.0);\n");
+    char wr[160], wa[160];
+    out(b, "vec4 res = vec4(%s, %s);\n", wrapped(wr, sizeof wr, "R0.rgb", rgb_in[0]), wrapped(wa, sizeof wa, "R0.a", a_in[0]));
     uint32_t f0 = (acr >> 16) & 7, f1 = (acr >> 19) & 7, logic = (acr >> 22) & 3;
     bool always = (logic == 0 && f0 == 7 && f1 == 7) || (logic == 1 && (f0 == 7 || f1 == 7));
     if (!always) {

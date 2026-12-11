@@ -7,8 +7,8 @@
  * and returns -1, as on a GameCube without one. On, the adapter is there with its link up:
  *   EXIGetID(0, 2)             the adapter's ID, EXI_ETHER (BBAMgr's EXIGetType at boot, which
  *                              puts LAN MODE on the title menu, and ETHInit); other devices: original.
- *                              Not under RTGP: its LAN entry runs code it loads from the disc
- *                              (files/DATA), which the recompiled build doesn't have
+ *                              RTGP (and its Baby / Classic) too: its LAN entry's code, which it
+ *                              loads from the disc (files/DATA), is built in (tools/lansel.py --rtgp)
  *   ETHInit                    ETH_OK; the MAC address is 00:09:BF (Nintendo's) + 3 random bytes;
  *                              the tunnel's socket and receive thread start (once)
  *   ETHGetMACAddr              that address
@@ -601,7 +601,6 @@ static void tunnel_start(void) {
 
 bool eth_call(Ctx *c, const char *name, uint32_t *result) {
     if (!g_lan_on) return false;
-    if (MOD_IS_RTGP(g_mod)) return false; /* see the top (RTGP and its Baby / Classic) */
     uint32_t a[3] = {(uint32_t)ctx_gpr(c, 3), (uint32_t)ctx_gpr(c, 4), (uint32_t)ctx_gpr(c, 5)};
     *result = 0;
     if (!strcmp(name, "EXIGetID")) { /* (chan, dev, u32 *id) -> 1 when a device answered */
@@ -761,7 +760,7 @@ static uint32_t bmg_len(const uint8_t *p, const uint8_t *end) {
 }
 
 void eth_patch_text(void) {
-    if (!g_lan_on || MOD_IS_RTGP(g_mod)) return; /* no LAN MODE on the title menu: the dialogs never show */
+    if (!g_lan_on) return;
     static const char FIRST[] = "Begin LAN setup.";
     const uint32_t scan = 0x01800000u < RAM_SIZE ? 0x01800000u : RAM_SIZE; /* MEM1 */
     for (uint32_t o = 0; o + 0x40 <= scan; o += 4) {

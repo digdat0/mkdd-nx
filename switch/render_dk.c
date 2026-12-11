@@ -74,7 +74,7 @@ static struct {
     uint64_t frame;      /* present frames started */
     bool recording;      /* a frame's commands are being recorded */
     bool lost;           /* the queue is in an error state: draw nothing more */
-    bool zcull, zcomp, mips, tiled, profile, blit_xfb, xfb_direct, copy_cap, out4, z24, test; /* GPU switches (cfg_flag, read in gfx_open) */
+    bool zcull, zcomp, mips, tiled, profile, blit_xfb, xfb_direct, copy_cap, out4, z24, haze, test; /* GPU switches (cfg_flag, read in gfx_open) */
     unsigned draws_since_submit;
     /* swapchain */
     DkSwapchain swap;
@@ -790,6 +790,7 @@ bool gfx_open(int w, int h) {
     D.xfb_direct = !cfg_flag("dk_noxfbdirect");
     D.copy_cap = !cfg_flag("dk_nocopycap");
     D.out4 = cfg_flag("dk_output4");
+    D.haze = cfg_flag("dk_haze");
     D.z24 = cfg_flag("dk_z24");
     D.test = s_gpu_test; /* the GPU comparison, with the profile: see gpu_test */
     if (D.test) D.profile = true;
@@ -2084,6 +2085,7 @@ bool render_update(float scale_in) {
                 if (x1 > R.efb_w) x1 = R.efb_w;
                 if (y1 > R.efb_h) y1 = R.efb_h;
                 if (!b->index_count || x1 <= x0 || y1 <= y0) continue;
+                if (!D.haze && tev_far_haze(&b->tev)) continue;
                 apply_pipe(b->tev.pipe[0], b->tev.pipe[1], b->tev.pipe[3]);
                 apply_cull(b->tev.pipe[2]);
                 const Shd *fs = tev_program(&b->tev);
@@ -2123,6 +2125,7 @@ bool render_update(float scale_in) {
         }
         if (k == ncopies) break;
         CopyOp *c = &copies[k];
+        if (!D.haze && !c->xfb && !c->clear && frame_haze_copy(f, c->at, c->addr)) continue;
         if (direct && k + 1 == ncopies) {
             /* no copy; the clear waits until the present has read the picture */
             uint32_t gidx = (c->mode[3] >> 16) & 3;

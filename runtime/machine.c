@@ -158,29 +158,35 @@ void machine_watch_code(void) {
     }
 }
 
-/* LAN MODE character / kart selection (AdolescentSeagull's LAN Character/Kart Selection v1.0, made
- * static by tools/lansel.py into lansel_patch.h): the C is generated from the clean main.dol with
- * these words and one more text section (the patch's code, at LANSEL_SECTION_ADDR), so they are
- * applied to the disc's DOL in memory, header included, before its SHA-1 is checked. */
+/* LAN MODE character / kart selection (AdolescentSeagull's LAN Character/Kart Selection v1.0 for the
+ * game, RTGP's newer version of it for RTGP and its Baby / Classic, made static by tools/lansel.py into
+ * lansel_patch.h / lansel_rtgp.h): the C is generated from the disc's main.dol with these words and one
+ * more text section (the selection's code, at the header's SECTION_ADDR), so they are applied to the
+ * disc's DOL in memory, header included, before its SHA-1 is checked. */
 #include "lansel_patch.h"
-static uint8_t *lansel_apply(uint8_t *dol, uint32_t *dol_size, uint32_t off[18], uint32_t addr[18], uint32_t size[18]) {
-    for (size_t w = 0; w < sizeof LANSEL_WORDS / sizeof *LANSEL_WORDS; w++) {
+#include "lansel_rtgp.h"
+#include "lansel_view.h"
+typedef struct { uint32_t addr, word; } LanselWord;
+static uint8_t *lansel_apply(uint8_t *dol, uint32_t *dol_size, uint32_t off[18], uint32_t addr[18], uint32_t size[18],
+                             const LanselWord *words, size_t nwords, const uint8_t *sec, uint32_t n, uint32_t sec_addr,
+                             int text) {
+    for (size_t w = 0; w < nwords; w++) {
         int i = 0;
-        while (i < 18 && !(size[i] && LANSEL_WORDS[w].addr - addr[i] < size[i])) i++;
-        if (i == 18) return dol; /* cannot happen with the clean DOL: the SHA-1 check then fails */
-        uint8_t *p = dol + off[i] + (LANSEL_WORDS[w].addr - addr[i]);
-        uint32_t v = LANSEL_WORDS[w].word;
+        while (i < 18 && !(size[i] && words[w].addr - addr[i] < size[i])) i++;
+        if (i == 18) return dol; /* cannot happen with the right DOL: the SHA-1 check then fails */
+        uint8_t *p = dol + off[i] + (words[w].addr - addr[i]);
+        uint32_t v = words[w].word;
         p[0] = (uint8_t)(v >> 24), p[1] = (uint8_t)(v >> 16), p[2] = (uint8_t)(v >> 8), p[3] = (uint8_t)v;
     }
-    uint32_t fo = (*dol_size + 31) & ~31u, n = (uint32_t)sizeof LANSEL_SECTION;
+    uint32_t fo = (*dol_size + 31) & ~31u;
     uint8_t *d = realloc(dol, fo + n);
     if (!d) return dol;
     memset(d + *dol_size, 0, fo - *dol_size);
-    memcpy(d + fo, LANSEL_SECTION, n);
-    off[2] = fo, addr[2] = LANSEL_SECTION_ADDR, size[2] = n; /* text section 2: unused in the clean DOL */
-    const uint32_t hv[3] = {fo, LANSEL_SECTION_ADDR, n};
+    memcpy(d + fo, sec, n);
+    off[text] = fo, addr[text] = sec_addr, size[text] = n; /* a text section the DOL doesn't use */
+    const uint32_t hv[3] = {fo, sec_addr, n};
     for (int k = 0; k < 3; k++) {
-        uint8_t *p = d + (k == 0 ? 0x08 : k == 1 ? 0x50 : 0x98);
+        uint8_t *p = d + (k == 0 ? 0x00 : k == 1 ? 0x48 : 0x90) + 4 * text;
         p[0] = (uint8_t)(hv[k] >> 24), p[1] = (uint8_t)(hv[k] >> 16), p[2] = (uint8_t)(hv[k] >> 8), p[3] = (uint8_t)hv[k];
     }
     *dol_size = fo + n;
@@ -212,11 +218,29 @@ static bool load_dol(const char *disc_path, char *err, size_t errlen) {
     sha1_hex(dol, dol_size, sha);
     /* a mod (disc_overlay) brings its own main.dol: the one its code was generated from */
     const char *mod = disc_overlay_name();
+    g_lansel = 0;
     if (!mod && !strcmp(sha, LANSEL_STOCK_SHA1) && !strcmp(DOL_SHA1, LANSEL_PATCHED_SHA1)) { /* C generated with it */
-        dol = lansel_apply(dol, &dol_size, off, addr, size);
+        dol = lansel_apply(dol, &dol_size, off, addr, size, (const LanselWord *)LANSEL_WORDS,
+                           sizeof LANSEL_WORDS / sizeof *LANSEL_WORDS, LANSEL_SECTION, sizeof LANSEL_SECTION,
+                           LANSEL_SECTION_ADDR, 2);
+        g_lansel = 1;
         sha1_hex(dol, dol_size, sha);
         rt_log("boot: LAN character / kart selection applied to main.dol (section at %#x, %u bytes)",
                LANSEL_SECTION_ADDR, (unsigned)sizeof LANSEL_SECTION);
+    }
+    for (size_t r = 0; mod && r < sizeof LANSEL_RTGP_DOLS / sizeof *LANSEL_RTGP_DOLS; r++) {
+        if (strcmp(sha, LANSEL_RTGP_DOLS[r].disc)) continue;
+        unsigned k = 0; /* only when this build's C is from the patched one (it is, once regenerated) */
+        while (k < MOD_COUNT && strcmp(MODS[k].dol_sha1, LANSEL_RTGP_DOLS[r].patched)) k++;
+        if (k == MOD_COUNT) break;
+        dol = lansel_apply(dol, &dol_size, off, addr, size, (const LanselWord *)LANSEL_RTGP_WORDS,
+                           sizeof LANSEL_RTGP_WORDS / sizeof *LANSEL_RTGP_WORDS, LANSEL_RTGP_SECTION,
+                           sizeof LANSEL_RTGP_SECTION, LANSEL_RTGP_SECTION_ADDR, LANSEL_RTGP_TEXT);
+        g_lansel = 2;
+        sha1_hex(dol, dol_size, sha);
+        rt_log("boot: %s's LAN character / kart selection applied to main.dol (section at %#x, %u bytes)",
+               MODS[k].name, LANSEL_RTGP_SECTION_ADDR, (unsigned)sizeof LANSEL_RTGP_SECTION);
+        break;
     }
     /* the running DOL's (the LAN tunnel's fingerprint: builds without the selection never pair with this one) */
     snprintf(g_dol_sha1, sizeof g_dol_sha1, "%s", sha);

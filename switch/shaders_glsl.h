@@ -3,6 +3,22 @@
  * row 0 is the top of every target. */
 #pragma once
 
+/* Projected texture coordinates (q != 1: STQ texgens, e.g. the characters' and Lakitu's cloud's
+ * environment maps), shared by TEV_FS and switch/tev_gen.c. pq: the per-pixel divide (q = 0 left
+ * as it is). sproj: sampled as Dolphin does: the coordinate in fixed point (1/128 texel, truncated,
+ * saturated to 32 bits), then read at the top level with no anisotropic filtering. Where q crosses
+ * zero (the underside of Lakitu's cloud) the coordinate races across the texture from one pixel to
+ * the next, and anisotropic filtering averaged that streak into a light line that Dolphin does not
+ * draw. Ordinary coordinates (q = 1) are sampled as before. */
+#define PQ_GLSL \
+    "vec2 pq(vec2 uv, float q) { return q != 0.0 ? uv / q : uv; }\n" \
+    "vec4 sproj(sampler2D s, vec2 uv, float q) {\n" \
+    "    if (q == 1.0) return texture(s, uv);\n" \
+    "    vec2 d = vec2(textureSize(s, 0)) * 128.0;\n" \
+    "    vec2 f = clamp(trunc(uv * d), vec2(-2147483648.0), vec2(2147483520.0));\n" \
+    "    return textureLod(s, f / d, 0.0);\n" \
+    "}\n"
+
 /* Fallback if the XF vertex shader does not compile: vertices transformed on the CPU only. */
 __attribute__((unused)) static const char *PRE_VS =
     "#version 320 es\n"
@@ -15,9 +31,11 @@ __attribute__((unused)) static const char *PRE_VS =
     "layout(location=6) in vec4 a_uv67;\n"
     "layout(location=0) out vec4 v_c0; layout(location=1) out vec4 v_c1; layout(location=2) out vec4 v_uv01;"
     "layout(location=3) out vec4 v_uv23; layout(location=4) out vec4 v_uv45; layout(location=5) out vec4 v_uv67;\n"
+    "layout(location=6) out vec4 v_q0123; layout(location=7) out vec4 v_q4567;\n"
     "void main() {\n"
     "    gl_Position = a_pos;\n"
     "    v_c0 = a_c0; v_c1 = a_c1; v_uv01 = a_uv01; v_uv23 = a_uv23; v_uv45 = a_uv45; v_uv67 = a_uv67;\n"
+    "    v_q0123 = vec4(1.0); v_q4567 = vec4(1.0);\n"
     "}\n";
 
 __attribute__((unused)) static const char *TEV_FS =
@@ -38,7 +56,10 @@ __attribute__((unused)) static const char *TEV_FS =
     "layout(binding=6) uniform sampler2D tex6; layout(binding=7) uniform sampler2D tex7;\n"
     "layout(location=0) in vec4 v_c0; layout(location=1) in vec4 v_c1; layout(location=2) in vec4 v_uv01;"
     "layout(location=3) in vec4 v_uv23; layout(location=4) in vec4 v_uv45; layout(location=5) in vec4 v_uv67;\n"
+    "layout(location=6) in vec4 v_q0123; layout(location=7) in vec4 v_q4567;\n"
     "out vec4 o_color;\n"
+    PQ_GLSL
+    "vec4 pq2(vec4 uv, vec2 q) { return vec4(pq(uv.xy, q.x), pq(uv.zw, q.y)); }\n"
     "vec4 sample_map(uint m, vec2 uv, vec2 gx, vec2 gy) {\n"
     "    switch (m) {\n"
     "    case 0u: return textureGrad(tex0, uv, gx, gy);\n"
@@ -73,6 +94,10 @@ __attribute__((unused)) static const char *TEV_FS =
     "    return clamp(r, -1024.0 / 255.0, 1023.0 / 255.0);\n"
     "}\n"
     "uint u8v(float x) { return uint(round(clamp(x, 0.0, 1.0) * 255.0)); }\n"
+    /* 8-bit wrap of TEV inputs a, b, c and the output (tev_gen.c w8) */
+    "vec3 w8(vec3 v) { return mod(round(v * 255.0), 256.0) / 255.0; }\n"
+    "float w8(float v) { return mod(round(v * 255.0), 256.0) / 255.0; }\n"
+    "vec4 w8(vec4 v) { return mod(round(v * 255.0), 256.0) / 255.0; }\n"
     "bool cmp_scalar(vec3 a, vec3 b, uint mode) {\n"
     "    uint ar = u8v(a.r), ag = u8v(a.g), ab = u8v(a.b), br = u8v(b.r), bg = u8v(b.g), bb = u8v(b.b);\n"
     "    uint av, bv;\n"
@@ -94,9 +119,16 @@ __attribute__((unused)) static const char *TEV_FS =
     "    }\n"
     "}\n"
     "void main() {\n"
-    "    vec4 uvp[4] = vec4[4](v_uv01, v_uv23, v_uv45, v_uv67);\n"
-    "    vec4 ddx[4] = vec4[4](dFdx(v_uv01), dFdx(v_uv23), dFdx(v_uv45), dFdx(v_uv67));\n"
-    "    vec4 ddy[4] = vec4[4](dFdy(v_uv01), dFdy(v_uv23), dFdy(v_uv45), dFdy(v_uv67));\n"
+    "    vec4 uvp[4] = vec4[4](pq2(v_uv01, v_q0123.xy), pq2(v_uv23, v_q0123.zw), pq2(v_uv45, v_q4567.xy), pq2(v_uv67, v_q4567.zw));\n"
+    "    vec4 ddx[4] = vec4[4](dFdx(uvp[0]), dFdx(uvp[1]), dFdx(uvp[2]), dFdx(uvp[3]));\n"
+    "    vec4 ddy[4] = vec4[4](dFdy(uvp[0]), dFdy(uvp[1]), dFdy(uvp[2]), dFdy(uvp[3]));\n"
+    /* projected coordinates: the top level, no anisotropic averaging (as sproj) */
+    "    vec4 qs[2] = vec4[2](v_q0123, v_q4567);\n"
+    "    for (int i = 0; i < 4; i++) {\n"
+    "        vec2 qq = i < 2 ? (i == 0 ? qs[0].xy : qs[0].zw) : (i == 2 ? qs[1].xy : qs[1].zw);\n"
+    "        if (qq.x != 1.0) { ddx[i].xy = vec2(0.0); ddy[i].xy = vec2(0.0); }\n"
+    "        if (qq.y != 1.0) { ddx[i].zw = vec2(0.0); ddy[i].zw = vec2(0.0); }\n"
+    "    }\n"
     "    vec4 regs[4] = tev.regs;\n"
     "    uint n = min(tev.params.x, 16u);\n"
     "    for (uint s = 0u; s < n; s++) {\n"
@@ -120,9 +152,9 @@ __attribute__((unused)) static const char *TEV_FS =
     "                               regs[2].rgb, vec3(regs[2].a), regs[3].rgb, vec3(regs[3].a),\n"
     "                               tx.rgb, vec3(tx.a), ras.rgb, vec3(ras.a), vec3(1.0), vec3(0.5), kc.rgb, vec3(0.0));\n"
     "        float ain[8] = float[8](regs[0].a, regs[1].a, regs[2].a, regs[3].a, tx.a, ras.a, ka, 0.0);\n"
-    "        vec3 ca = clamp(cin[(cenv >> 12u) & 15u], 0.0, 1.0);\n"
-    "        vec3 cb = clamp(cin[(cenv >> 8u) & 15u], 0.0, 1.0);\n"
-    "        vec3 cc = clamp(cin[(cenv >> 4u) & 15u], 0.0, 1.0);\n"
+    "        vec3 ca = w8(cin[(cenv >> 12u) & 15u]);\n"
+    "        vec3 cb = w8(cin[(cenv >> 8u) & 15u]);\n"
+    "        vec3 cc = w8(cin[(cenv >> 4u) & 15u]);\n"
     "        vec3 cd = cin[cenv & 15u];\n"
     "        vec3 col;\n"
     "        if (((cenv >> 16u) & 3u) == 3u) {\n"
@@ -144,9 +176,9 @@ __attribute__((unused)) static const char *TEV_FS =
     "            vec3 r = ((cenv >> 18u) & 1u) == 1u ? cd - lerp_ : cd + lerp_;\n"
     "            col = vec3(bias_scale(r.r, cenv), bias_scale(r.g, cenv), bias_scale(r.b, cenv));\n"
     "        }\n"
-    "        float aa = clamp(ain[(aenv >> 13u) & 7u], 0.0, 1.0);\n"
-    "        float ab = clamp(ain[(aenv >> 10u) & 7u], 0.0, 1.0);\n"
-    "        float ac = clamp(ain[(aenv >> 7u) & 7u], 0.0, 1.0);\n"
+    "        float aa = w8(ain[(aenv >> 13u) & 7u]);\n"
+    "        float ab = w8(ain[(aenv >> 10u) & 7u]);\n"
+    "        float ac = w8(ain[(aenv >> 7u) & 7u]);\n"
     "        float ad = ain[(aenv >> 4u) & 7u];\n"
     "        float alpha;\n"
     "        if (((aenv >> 16u) & 3u) == 3u) {\n"
@@ -163,7 +195,7 @@ __attribute__((unused)) static const char *TEV_FS =
     "        regs[dc] = vec4(col, regs[dc].a);\n"
     "        regs[da].a = alpha;\n"
     "    }\n"
-    "    vec4 res = clamp(regs[0], 0.0, 1.0);\n"
+    "    vec4 res = w8(regs[0]);\n"
     "    uint acr = tev.params.y;\n"
     "    uint a8 = u8v(res.a);\n"
     "    bool t0 = alpha_test(a8, (acr >> 16u) & 7u, acr & 0xFFu);\n"

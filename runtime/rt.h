@@ -341,6 +341,12 @@ extern volatile uint32_t g_hud_modern, g_hud_pills, g_speed_kmh;
 /* Two players side by side (native.c vsplit_sync): the screens left and right instead of top and
  * bottom, from the next race. */
 extern volatile uint32_t g_vsplit;
+/* Split screen (2-4 players), MULTIPLAYER > FULL DETAIL: the single-player course archive instead of
+ * its lower-detail L copy (customtrack.c i_loadCourseData; Dino Dino Jungle's cave crystals), from the next
+ * course select, and the course objects the BOL marks single-player only (presence +0x2D bit 0 without
+ * bit 1: Dino Trees, Pteranodons, item boxes...), from the next race (battle.c solo_objects). Never in
+ * LAN play: both machines must load the same course. */
+extern volatile uint32_t g_split_objects;
 /* Diagnostics: the race HUD's pictures logged every 300 race frames from this one (0: never). */
 extern volatile uint32_t g_hud_log;
 /* First-person race camera, 1 to 4 players (native.c FUN_802b6bd4):

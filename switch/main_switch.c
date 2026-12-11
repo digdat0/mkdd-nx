@@ -1314,6 +1314,7 @@ int main(int argc, char **argv) {
         g_hud_mirror = g_set.hud_style == 2 && !(g_set.hud_hide & HUD_MIRROR);
         g_speed_kmh = g_set.speed_kmh;
         g_vsplit = g_set.vsplit;
+        g_split_objects = g_lan_play ? 0 : g_set.split_objects;
         g_any_kart = g_lan_play ? 0 : g_set.any_kart; /* LAN play: the game's own (rt.h) */
         g_laps = g_lan_play ? 0 : (uint32_t)g_set.laps;
         cheats_apply();
@@ -1405,6 +1406,7 @@ int main(int argc, char **argv) {
             if (g_set.border && !wide && !title && racing) menu_border(w, h);
             if (!menu_is_open() && charpack_select_active()) menu_char_hint(w, h);
             menu_trick_pick(w, h);
+            menu_lan_select(w, h);
             menu_ct_pick(w, h);
             menu_trick_guide(w, h);
             menu_draw(w, h, s_fps, perf);

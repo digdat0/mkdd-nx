@@ -26,6 +26,7 @@
 #include "render.h"
 #include "hdtex.h"
 #include "ui_font.h"
+#include "lansel_view.h"
 #include "charpack_art.h"
 #include "route.h"
 #include "pause_art.h"
@@ -151,6 +152,19 @@ static int map_fix(const char **name) {
     return n;
 }
 
+float menu_wide_aspect(int w, int h) {
+    float win = h > 0 ? (float)w / (float)h : 16.0f / 9.0f;
+#ifndef __SWITCH__
+    switch (g_set.ultra % 3) {
+    case 1: return win >= 2.25f && win <= 2.5f ? win : 64.0f / 27.0f;  /* 21:9 (2560 x 1080 is 64:27, 3440 x 1440 43:18) */
+    case 2: return win >= 3.4f && win <= 3.7f ? win : 32.0f / 9.0f;    /* 32:9 */
+    default: break;
+    }
+#endif
+    (void)win;
+    return 16.0f / 9.0f;
+}
+
 /* ---- settings.ini ---- */
 /* first person's eye (CAMERA VIEW's page): above and ahead of the driver's head, degrees down */
 #define DRV_UP 0
@@ -161,6 +175,9 @@ static int map_fix(const char **name) {
 #define KART_TILT 0
 static void defaults(void) {
     g_set.wide = true;
+    g_set.ultra = 0;
+    g_set.ssaa = 0;
+    g_set.sharpen = 0;
     g_set.show_fps = 0;
     g_set.rumble = 1; /* low: the game's own Rumble option then works as players expect */
     g_set.unlock_all = false;
@@ -200,6 +217,7 @@ static void defaults(void) {
     g_set.hud_style = 1; /* modern */
     g_set.speed_kmh = false;
     g_set.vsplit = false;
+    g_set.split_objects = false;
     g_set.camera = 0;
     g_set.drv_up = DRV_UP, g_set.drv_forward = DRV_FWD, g_set.drv_tilt = DRV_TILT;
     g_set.kart_up = KART_UP, g_set.kart_forward = KART_FWD, g_set.kart_tilt = KART_TILT;
@@ -219,7 +237,8 @@ static void defaults(void) {
 #define LOG_MODES 5
 static const uint32_t LOG_MASKS[LOG_MODES] = {0, LOG_GAME, LOG_GAME | LOG_AUDIO, LOG_AUDIO, LOG_GAME | LOG_BATTLE};
 static const char *LOG_NAMES[LOG_MODES] = {"DISABLED", "GAME", "GAME + AUDIO", "AUDIO", "GAME + BATTLE AI"};
-static const char *DOCKED_NAMES[6] = {"NATIVE", "2X", "1.5X", "AUTO", "3X", "4X"};
+static const char *DOCKED_NAMES[9] = {"NATIVE", "2X", "1.5X", "AUTO", "3X", "4X", "5X", "6X", "8X"};
+static const char *SHARPEN_NAMES[4] = {"OFF", "LOW", "MEDIUM", "HIGH"};
 static const char *HANDHELD_NAMES[6] = {"NATIVE", "1.25X", "1.5X", "AUTO", "2X", "3X (OC)"};
 static void apply_logging(void) {
     g_log_mask = LOG_MASKS[(unsigned)g_set.logging % LOG_MODES];
@@ -229,11 +248,11 @@ static void apply_logging(void) {
 
 /* what a report needs to know (from loading and each save; an unchanged line is dropped by rt_log) */
 static void settings_log(void) {
-    rt_log("settings: 16:9 %d, fov %d / %d, fps %d, logging %d, rumble %d, unlock all %d, res docked %d handheld %d, aniso %d, hd %d, "
-           "mod %s, characters %d, stereo music %d, extra karts %d, clocks %d, camera %d, any kart %d, laps %d, multi-thread cpu %d, single battle %d, battle karts %d, bomb hits %d, vs karts %d, split %d, lan %d",
-           g_set.wide, g_set.fov[0], g_set.fov[1], g_set.show_fps, g_set.logging, g_set.rumble, g_set.unlock_all, g_set.docked_res, g_set.handheld_res,
+    rt_log("settings: 16:9 %d (shape %d), fov %d / %d, fps %d, logging %d, rumble %d, unlock all %d, res docked %d handheld %d, aniso %d, hd %d, "
+           "mod %s, characters %d, stereo music %d, extra karts %d, clocks %d, camera %d, any kart %d, laps %d, multi-thread cpu %d, single battle %d, battle karts %d, bomb hits %d, vs karts %d, split %d, full detail %d, lan %d",
+           g_set.wide, g_set.ultra, g_set.fov[0], g_set.fov[1], g_set.show_fps, g_set.logging, g_set.rumble, g_set.unlock_all, g_set.docked_res, g_set.handheld_res,
            g_set.aniso, g_set.hd_textures, g_set.mod, g_set.characters, g_set.audio, g_set.karts, g_set.game_clocks, g_set.camera, g_set.any_kart, g_set.laps, g_set.mt_cpu,
-           g_set.battle_cpus, g_set.battle_karts, g_set.bomb_hits, g_set.vs_karts, g_set.vsplit, g_set.lan);
+           g_set.battle_cpus, g_set.battle_karts, g_set.bomb_hits, g_set.vs_karts, g_set.vsplit, g_set.split_objects, g_set.lan);
 }
 
 void settings_load(const char *path) {
@@ -273,6 +292,9 @@ void settings_load(const char *path) {
         }
         /* display: 0 = 4:3, otherwise 16:9 (older builds: 1 stretched, 2 wide view; "widescreen" before 0814) */
         if (!strcmp(k, "display") || !strcmp(k, "widescreen")) g_set.wide = atoi(v) != 0;
+        else if (!strcmp(k, "sharpen")) g_set.sharpen = atoi(v) < 0 || atoi(v) > 3 ? 0 : atoi(v);
+        else if (!strcmp(k, "supersampling")) g_set.ssaa = atoi(v) < 0 || atoi(v) > 2 ? 0 : atoi(v);
+        else if (!strcmp(k, "ultrawide")) g_set.ultra = atoi(v) < 0 || atoi(v) > 2 ? 0 : atoi(v);
         else if (!strcmp(k, "show_fps")) g_set.show_fps = atoi(v) < 0 ? 0 : atoi(v) > 2 ? 2 : atoi(v);
         else if (!strcmp(k, "rumble")) g_set.rumble = atoi(v) < 0 ? 0 : atoi(v) > 2 ? 2 : atoi(v);
         else if (!strcmp(k, "unlock_all")) g_set.unlock_all = atoi(v) != 0;
@@ -320,6 +342,7 @@ void settings_load(const char *path) {
         else if (!strcmp(k, "hud_style")) g_set.hud_style = atoi(v) == 3 ? 2 : atoi(v) >= 0 && atoi(v) <= 2 ? atoi(v) : 1; /* 3: PILLS + MIRROR before, the mirror now an asset */
         else if (!strcmp(k, "speed_kmh")) g_set.speed_kmh = atoi(v) != 0;
         else if (!strcmp(k, "split_side_by_side")) g_set.vsplit = atoi(v) != 0;
+        else if (!strcmp(k, "split_solo_objects")) g_set.split_objects = atoi(v) != 0;
         else if (!strcmp(k, "camera_view")) g_set.camera = atoi(v) < 0 || atoi(v) > 2 ? 0 : atoi(v), view_seen = true;
         else if (!strcmp(k, "camera")) old_view = atoi(v);
         else if (!strcmp(k, "driver_eye_up")) g_set.drv_up = atoi(v);
@@ -344,7 +367,7 @@ void settings_load(const char *path) {
         else if (!strcmp(k, "lan")) g_set.lan = atoi(v) != 0;
         else if (!strcmp(k, "lan_peer")) snprintf(g_set.lan_peer, sizeof g_set.lan_peer, "%s", v);
         else if (!strcmp(k, "handheld_res")) g_set.handheld_res = atoi(v) >= 0 && atoi(v) <= HANDHELD_3X ? atoi(v) : HANDHELD_AUTO;
-        else if (!strcmp(k, "docked_res")) g_set.docked_res = atoi(v) >= 0 && atoi(v) <= DOCKED_4X ? atoi(v) : DOCKED_AUTO;
+        else if (!strcmp(k, "docked_res")) g_set.docked_res = atoi(v) >= 0 && atoi(v) <= SW_PC(DOCKED_4X, DOCKED_8X) ? atoi(v) : DOCKED_AUTO;
         else
             for (int i = 0; i < MAP_COUNT; i++)
                 if (!strcmp(k, GC_KEYS[i])) g_set.map[i] = strtoull(v, NULL, 16), kfp_seen |= i == MAP_KFP;
@@ -414,6 +437,7 @@ void settings_save(void) {
             "docked_res=%d\nprofiler=%d\nmod=%s\nhandheld_res=%d\nhud_hide=%u\nhud_style=%d\nspeed_kmh=%d\ncamera_view=%d\ndriver_eye_up=%d\ndriver_eye_forward=%d\ndriver_tilt=%d\nkart_add_up=%d\nkart_add_forward=%d\nkart_add_tilt=%d\nany_kart=%d\n", g_set.wide, g_set.show_fps,
             g_set.logging, g_set.rumble, g_set.unlock_all, g_set.hd_textures, g_set.fov[0], g_set.fov[1], g_set.aniso, g_set.border, g_set.docked_res,
             g_set.profiler, g_set.mod, g_set.handheld_res, g_set.hud_hide, g_set.hud_style, g_set.speed_kmh, g_set.camera, g_set.drv_up, g_set.drv_forward, g_set.drv_tilt, g_set.kart_up, g_set.kart_forward, g_set.kart_tilt, g_set.any_kart);
+    fprintf(f, "ultrawide=%d\nsupersampling=%d\nsharpen=%d\n", g_set.ultra, g_set.ssaa, g_set.sharpen); /* PC only: the Switch keeps it as it is */
     fprintf(f, "gpu_test=%d\n", g_set.gpu_test);
     fprintf(f, "language=%s\n", LANG_NAMES[g_set.language > 0 && g_set.language < LANG_COUNT ? g_set.language : 0]);
     fprintf(f, "menu_hold=%d\n", g_set.menu_hold);
@@ -433,6 +457,7 @@ void settings_save(void) {
     fprintf(f, "karts=%d\n", g_set.karts);
     fprintf(f, "game_clocks=%d\n", g_set.game_clocks);
     fprintf(f, "split_side_by_side=%d\n", g_set.vsplit);
+    fprintf(f, "split_solo_objects=%d\n", g_set.split_objects);
     fprintf(f, "lan=%d\nlan_peer=%s\n", g_set.lan, g_set.lan_peer);
     fprintf(f, "special_items=%d\nspecial=", g_set.special_mode);
     for (int i = 0; i < 20; i++) fputc('0' + g_set.special[i] % 10, f);
@@ -546,7 +571,7 @@ enum { PAGE_MAIN, PAGE_MAP, PAGE_EXIT, PAGE_COLOR, PAGE_DEBUG, PAGE_GFX, PAGE_UP
 /* the main page's rows; UPDATE and DEBUG sit on EXIT GAME's row, at its right (LEFT/RIGHT there) */
 enum { M_GAME, M_GFX, M_CAM, M_CTRL, M_MULTI, M_MODS, M_CHEATS, M_EXIT, M_UPDATE, M_DEBUG, M_COUNT };
 enum { MD_MOD, MD_LANG, MD_AUDIO, MD_HD, MD_CHARS, MD_KARTS, MD_RESTART, MD_BACK, MD_COUNT };
-enum { MP_SPLIT, MP_LAN, MP_BACK, MP_COUNT };
+enum { MP_SPLIT, MP_SOLO, MP_LAN, MP_BACK, MP_COUNT };
 /* LAN PLAY's page (A on MULTIPLAYER's LAN PLAY): RESTART NOW only while a change waits for one (lan_rows) */
 enum { LN_LAN, LN_PEER, LN_LINK, LN_RESTART, LN_BACK, LN_COUNT };
 static unsigned s_mods_found, s_mod_running;
@@ -763,7 +788,7 @@ void special_apply(void) {
 }
 static const char *CAMERA_NAMES[3] = {"NORMAL", "DRIVER FPV", "KART FPV"};
 enum { U_THIS, U_LATEST, U_ACTION, U_BACK, U_COUNT };
-enum { G_WIDE, G_FULL, G_BORDER, G_DOCKED, G_HANDHELD, G_ANISO, G_COLOR, G_BACK, G_COUNT }; /* G_FULL: PC only */
+enum { G_WIDE, G_FULL, G_BORDER, G_DOCKED, G_AA, G_SHARP, G_HANDHELD, G_ANISO, G_COLOR, G_BACK, G_COUNT }; /* G_FULL, G_AA, G_SHARP: PC only */
 /* HUD ASSETS page: one row per element (HUD_* bit 1 << row); the mirror single player only, the coins 1 to 4 players */
 enum { HU_PLACE, HU_ITEMS, HU_LAPS, HU_MAP, HU_SPEED, HU_ORDER, HU_TIME, HU_MIRROR, HU_COINS, HU_BACK, HU_COUNT };
 static const char *HUD_LABELS[HU_COUNT] = {"POSITION", "ITEMS", "LAPS", "MAP", "SPEEDOMETER", "RACE ORDER", "RACE TIMER", "REAR-VIEW MIRROR", "COINS", "BACK"};
@@ -779,6 +804,7 @@ static const char *hud_value(void) {
 static const char *FOV_NAMES[5] = {"NORMAL", "WIDE", "WIDER", "WIDEST", "WIDEEE"};
 static const char *ANISO_NAMES[5] = {"NORMAL", "2X", "4X", "8X", "16X"};
 enum { D_FPS, D_LOG, D_PROF, D_GPUTEST, D_CLOCKS, D_BACK, D_COUNT };
+static const char *AA_NAMES[3] = {"OFF", "2X", "4X"};
 static const char *FPS_NAMES[3] = {"OFF", "FPS", "FPS + TIMES"};
 static const char *RUMBLE_NAMES[3] = {"OFF", "LOW", "HIGH"};
 static bool s_want_controllers;
@@ -855,11 +881,11 @@ static bool map_leave(bool force) {
 static bool item_hidden(int page, int item) {
     if (page == PAGE_CAM) return (item == CA_FOV || item == CA_STYLE || item == CA_HUD) && s_mpl; /* the field of view and the HUD are the whole picture's: player 1's */
 #ifndef __SWITCH__
-    return (page == PAGE_GFX && item == G_HANDHELD) || (page == PAGE_CTRL && (item == C_JOYMAP || item == C_SYNC)) ||
+    return (page == PAGE_GFX && (item == G_HANDHELD || (item == G_AA && g_set.docked_res != DOCKED_AUTO))) || (page == PAGE_CTRL && (item == C_JOYMAP || item == C_SYNC)) ||
            (page == PAGE_DEBUG && (item == D_GPUTEST || item == D_CLOCKS)) ||
            (page == PAGE_PLAYER && item == PL_JOYMAP);
 #else
-    return page == PAGE_GFX && item == G_FULL;
+    return page == PAGE_GFX && (item == G_FULL || item == G_AA || item == G_SHARP);
 #endif
 }
 static int item_count(int page) {
@@ -1021,7 +1047,19 @@ bool menu_input(const uint64_t down_[4], const uint64_t held_[4], bool *quit) {
     }
     if (s_page == PAGE_GFX && (ok || side)) {
         switch (row_item(PAGE_GFX, *sel)) {
-        case G_WIDE: g_set.wide = !g_set.wide; settings_save(); break;
+        case G_WIDE:
+#ifndef __SWITCH__
+        {   /* PC: 4:3, 16:9, 21:9, 32:9 */
+            int m = g_set.wide ? 1 + (g_set.ultra % 3) : 0;
+            m = (m + (left ? 3 : 1)) % 4;
+            g_set.wide = m != 0;
+            if (m) g_set.ultra = m - 1;
+        }
+#else
+            g_set.wide = !g_set.wide;
+#endif
+            settings_save();
+            break;
         case G_FULL: s_want_fullscreen = true; break;
         case G_COLOR:
             if (ok) { s_page = PAGE_COLOR; s_sel[PAGE_COLOR] = 0; }
@@ -1030,10 +1068,15 @@ bool menu_input(const uint64_t down_[4], const uint64_t held_[4], bool *quit) {
         case G_ANISO: g_set.aniso = (g_set.aniso + (left ? 4 : 1)) % 5; settings_save(); break;
         case G_DOCKED: {
             /* in the menu's order */
-            static const int ORDER[6] = {DOCKED_NATIVE, DOCKED_1_5X, DOCKED_2X, DOCKED_3X, DOCKED_4X, DOCKED_AUTO};
+            static const int ORDER[] = {DOCKED_NATIVE, DOCKED_1_5X, DOCKED_2X, DOCKED_3X, DOCKED_4X,
+#ifndef __SWITCH__
+                                        DOCKED_5X, DOCKED_6X, DOCKED_8X, /* PC */
+#endif
+                                        DOCKED_AUTO};
+            const int n = (int)(sizeof ORDER / sizeof *ORDER);
             int i = 0;
-            while (i < 5 && ORDER[i] != g_set.docked_res) i++;
-            g_set.docked_res = ORDER[(i + (left ? 5 : 1)) % 6];
+            while (i < n - 1 && ORDER[i] != g_set.docked_res) i++;
+            g_set.docked_res = ORDER[(i + (left ? n - 1 : 1)) % n];
             settings_save();
             break;
         }
@@ -1046,6 +1089,8 @@ bool menu_input(const uint64_t down_[4], const uint64_t held_[4], bool *quit) {
             break;
         }
         case G_BORDER: g_set.border = !g_set.border; settings_save(); break;
+        case G_AA: g_set.ssaa = (g_set.ssaa + (left ? 2 : 1)) % 3; settings_save(); break;
+        case G_SHARP: g_set.sharpen = (g_set.sharpen + (left ? 3 : 1)) % 4; settings_save(); break;
         case G_BACK: if (ok) s_page = PAGE_MAIN; break;
         }
         return true;
@@ -1081,6 +1126,7 @@ bool menu_input(const uint64_t down_[4], const uint64_t held_[4], bool *quit) {
     if (s_page == PAGE_MULTI && (ok || side)) {
         switch (*sel) {
         case MP_SPLIT: g_set.vsplit = !g_set.vsplit; settings_save(); break;
+        case MP_SOLO: g_set.split_objects = !g_set.split_objects; settings_save(); break;
         case MP_LAN:
             if (ok) { s_page = PAGE_LAN; s_sel[PAGE_LAN] = 0; }
             else { g_set.lan = !g_set.lan; settings_save(); }
@@ -1720,23 +1766,28 @@ void menu_draw(int w, int h, float fps, const char *perf) {
                                                   : "B: BACK";
         } else if (s_page == PAGE_GFX) {
             static const char *labels[G_COUNT] = {"WIDESCREEN", "FULL SCREEN", "4:3 EDGE BORDER", SW_PC("DOCKED RESOLUTION", "RENDER RESOLUTION"),
-                                                  "HANDHELD RESOLUTION", "TEXTURE FILTERING", "COLOR", "BACK"};
-            const char *values[G_COUNT] = {g_set.wide ? "16:9" : "4:3", FULLSCREEN_ON ? "ON" : "OFF", g_set.border ? "ON" : "OFF",
-                                           DOCKED_NAMES[g_set.docked_res], HANDHELD_NAMES[g_set.handheld_res], ANISO_NAMES[g_set.aniso % 5],
+                                                  "ANTI-ALIASING", "SHARPEN", "HANDHELD RESOLUTION", "TEXTURE FILTERING", "COLOR", "BACK"};
+            static const char *const SHAPES[3] = {"16:9", SW_PC("16:9", "21:9"), SW_PC("16:9", "32:9")};
+            const char *values[G_COUNT] = {g_set.wide ? SHAPES[SW_PC(0, g_set.ultra % 3)] : "4:3", FULLSCREEN_ON ? "ON" : "OFF", g_set.border ? "ON" : "OFF",
+                                           DOCKED_NAMES[g_set.docked_res], AA_NAMES[g_set.ssaa % 3], SHARPEN_NAMES[g_set.sharpen % 4], HANDHELD_NAMES[g_set.handheld_res], ANISO_NAMES[g_set.aniso % 5],
                                            COLOR_NAMES[g_color.mode], NULL};
-            static const bool more[G_COUNT] = {false, false, false, false, false, false, true, false};
+            static const bool more[G_COUNT] = {false, false, false, false, false, false, false, false, true, false};
             const int n = shown_rows(PAGE_GFX), cur = row_item(PAGE_GFX, s_sel[PAGE_GFX]);
             for (int r = 0; r < n; r++, ry += rh) {
                 int i = row_item(PAGE_GFX, r);
                 mrow(x, ROW_Y(r, n), pw, rh, k, s_sel[PAGE_GFX] == r, labels[i], values[i], more[i]);
             }
-            hint = cur == G_WIDE     ? "16:9: WIDER VIEW, RACE HUD AT THE SCREEN EDGES"
+            hint = cur == G_WIDE     ? (SW_PC(0, g_set.wide && g_set.ultra) ? "ULTRAWIDE: WIDER VIEW, RACE HUD AT THE SCREEN EDGES"
+                                                                    : "16:9: WIDER VIEW, RACE HUD AT THE SCREEN EDGES")
                    : cur == G_FULL   ? "THE WHOLE SCREEN, NO WINDOW BORDER. ALSO F11 OR ALT+ENTER"
                    : cur == G_BORDER ? "4:3: CHECKERED BORDER BESIDE THE RACE"
-                   : cur == G_DOCKED && SW_PC(0, 1) ? (g_set.docked_res >= DOCKED_3X ? "VERY SHARP: NEEDS A FAST GRAPHICS CARD"
+                   : cur == G_DOCKED && SW_PC(0, 1) ? (g_set.docked_res >= DOCKED_5X ? "SUPERSAMPLED: SMOOTH EDGES, NEEDS A VERY FAST GRAPHICS CARD"
+                                                       : g_set.docked_res >= DOCKED_3X ? "VERY SHARP: NEEDS A FAST GRAPHICS CARD"
                                                        : "AUTO: FITS THE WINDOW. HIGHER IS SHARPER, BUT SLOWER")
                    : cur == G_DOCKED ? g_set.docked_res == DOCKED_4X ? "ABOUT 60 FPS WITH 1 PLAYER; 2 TO 4 PLAYERS RUN SLOWER" : g_set.docked_res == DOCKED_3X ? "VERY SHARP, BUT THE FRAME RATE CAN DROP" : "ON THE TV, 1080P OUTPUT. AUTO: 2X, LOWER WHEN THE FRAME RATE DROPS"
                    : cur == G_HANDHELD ? g_set.handheld_res == HANDHELD_3X ? "OVERCLOCK RECOMMENDED: ABOUT 30 FPS AT STOCK CLOCKS" : g_set.handheld_res == HANDHELD_2X ? "VERY SHARP, BUT THE FRAME RATE CAN DROP" : "SHARPER IN HANDHELD. AUTO: 1.5X, LOWER WHEN THE FRAME RATE DROPS"
+                   : cur == G_SHARP  ? "CRISPER EDGES AND TEXTURES ON THE SCREEN (GOOD WITH ANTI-ALIASING)"
+                   : cur == G_AA     ? "SMOOTHER EDGES: DRAWN LARGER, THEN SHRUNK TO THE SCREEN. NEEDS A FAST GRAPHICS CARD"
                    : cur == G_ANISO  ? "SHARPER TEXTURES AT ANGLES: ROADS AND WALLS IN THE DISTANCE"
                    : cur == G_COLOR  ? "A: ADJUST   LEFT/RIGHT: ACCURATE, VIVID, CUSTOM"
                                                  : "B: BACK";
@@ -1782,12 +1833,13 @@ void menu_draw(int w, int h, float fps, const char *perf) {
                    : s == MD_RESTART                 ? restart_hint()
                                                      : "B: BACK";
         } else if (s_page == PAGE_MULTI) {
-            static const char *labels[MP_COUNT] = {"SPLIT SCREEN", "LAN PLAY", "BACK"};
-            const char *values[MP_COUNT] = {g_set.vsplit ? "SIDE BY SIDE" : "TOP AND BOTTOM", g_set.lan ? "ON" : "OFF", NULL};
-            static const bool more[MP_COUNT] = {false, true, false};
+            static const char *labels[MP_COUNT] = {"SPLIT SCREEN", "FULL DETAIL", "LAN PLAY", "BACK"};
+            const char *values[MP_COUNT] = {g_set.vsplit ? "SIDE BY SIDE" : "TOP AND BOTTOM", g_set.split_objects ? "ON" : "OFF", g_set.lan ? "ON" : "OFF", NULL};
+            static const bool more[MP_COUNT] = {false, false, true, false};
             for (int i = 0; i < MP_COUNT; i++, ry += rh) mrow(x, ROW_Y(i, MP_COUNT), pw, rh, k, s_sel[PAGE_MULTI] == i, labels[i], values[i], more[i]);
             const int s = s_sel[PAGE_MULTI];
             hint = s == MP_SPLIT                  ? "2 PLAYERS: THE SCREENS LEFT AND RIGHT OR TOP AND BOTTOM"
+                   : s == MP_SOLO                 ? "SPLIT SCREEN: THE SINGLE PLAYER COURSES AND OBJECTS (DINO DINO JUNGLE'S CRYSTALS). NEXT COURSE"
                    : s == MP_LAN && lan_pending() ? "A: LAN SETTINGS. CHANGES AFTER A RESTART: SEE RESTART NOW THERE"
                    : s == MP_LAN                  ? "A: LAN SETTINGS AND CONNECTION   LEFT/RIGHT: ON, OFF"
                                                   : "B: BACK";
@@ -1801,10 +1853,7 @@ void menu_draw(int w, int h, float fps, const char *perf) {
             const int s = lan_item(s_sel[PAGE_LAN] < n ? s_sel[PAGE_LAN] : n - 1);
             static char lan_hint[96];
             snprintf(lan_hint, sizeof lan_hint, SW_PC("THIS CONSOLE: %s. A: TYPE THE OTHER'S. LEFT/RIGHT: ANY", "THIS PC: %s. SET THE OTHER'S IN THE LAUNCHER. LEFT/RIGHT: ANY"), own_ip());
-            unsigned pick = mods_pick(s_mods_found);
-            bool rtgp = MOD_IS_RTGP(pick); /* and its Baby / Classic */
             hint = s == LN_LAN && lan_pending()  ? "CHANGES AFTER A RESTART: SEE RESTART NOW"
-                   : s == LN_LAN && rtgp           ? "NOT WITH RETRO TRACK GRAND PRIX: ITS LAN MODE DOESN'T RUN"
                    : s == LN_LAN                   ? SW_PC("LAN MODE ON THE TITLE SCREEN, OVER WI-FI. SAME MOD ON EVERY CONSOLE", "LAN MODE ON THE TITLE SCREEN. SAME MOD ON EVERY PC AND SWITCH")
                    : s == LN_PEER && lan_pending() ? "CHANGES AFTER A RESTART: SEE RESTART NOW"
                    : s == LN_PEER                  ? lan_hint
@@ -2920,6 +2969,25 @@ static void cp_popup(int w, int h, float k, const char *title, const char *sub, 
     }
 }
 
+/* a single race's end: its options as plain text over the race, as the game's own (the picked one gold, between stars) */
+static void cp_end(int w, int h, float k) {
+    static const char *const OPT[CP_END_N] = {"RACE AGAIN", "CHOOSE COURSE", "WATCH REPLAY", "QUIT TO TITLE"};
+    float mid = (float)w / 2, row = 84 * k, y0 = ((float)h - (float)CP_END_N * row) / 2, t = (float)s_anim;
+    rect(0, 0, (float)w, (float)h, 0x00000050u); /* the whole screen a little darker, for the text */
+    for (int i = 0; i < CP_END_N; i++) {
+        bool s = i == g_cp.sel;
+        float fs = (s ? 56 : 46) * k, y = y0 + (float)i * row + (row - fs) / 2;
+        tp_text_c(mid, y, fs, (float)w - 200 * k, s ? C_TITLE_T : TP_NAME_T, s ? C_TITLE_B : TP_NAME_B, OPT[i]);
+        if (s) {
+            float off = mtext_w(OPT[i], fs) / 2 + 46 * k, r = (25 + 3 * sinf(t * 0.12f)) * k;
+            for (int sd = -1; sd <= 1; sd += 2) {
+                star(mid + (float)sd * off, y + fs / 2, r + 4 * k, 0x7A4A08FFu);
+                star(mid + (float)sd * off, y + fs / 2, r, 0xFFE040FFu);
+            }
+        }
+    }
+}
+
 /* the cup's page: its name, its four courses, SAVE / CANCEL */
 static void cp_edit(int w, int h, float k) {
     float W = (float)w;
@@ -3012,6 +3080,7 @@ void menu_ct_pick(int w, int h) {
         break;
     case CP_EDIT: cp_edit(w, h, k); break;
     case CP_KEYS: cp_keys(w, h, k); break;
+    case CP_END: cp_end(w, h, k); break;
     default: break;
     }
     if (g_cp.notice_t > 0) tp_text_c((float)w / 2, (float)h - 92 * k, 30 * k, (float)w - 80 * k, C_TITLE_T, C_TITLE_B, g_cp.notice);
@@ -3019,6 +3088,168 @@ void menu_ct_pick(int w, int h) {
         int a = g_cp.cover_t * 255 / 12;
         rect(0, 0, (float)w, (float)h, (uint32_t)(a > 255 ? 255 : a));
     }
+    end();
+}
+
+/* ---- the LAN MODE selection (runtime/lansel_view.c g_lsv), over the patch's own plain screen: each local
+ * player's two drivers and kart in large boxes, the choices as the game's character page lays them out (one player)
+ * or as a strip (two to four), the other machines' players small at the bottom, and a plain PRESS START ---- */
+#ifdef __SWITCH__
+#define LS_START "+"
+#else
+#define LS_START "START"
+#endif
+typedef struct { GfxTex t; uint32_t at; unsigned open; int w, h; } LsPic;
+static LsPic s_lsc[LSV_CHARS], s_lsk[LSV_KARTS];
+static int s_ls_budget;
+static const LsPic *ls_pic(bool kart, int i) {
+    LsPic *p = kart ? &s_lsk[i] : &s_lsc[i];
+    uint32_t at = kart ? g_lsv.icon_kart[i] : g_lsv.icon_char[i];
+    if (!at) return NULL;
+    if ((p->at != at || p->open != g_lsv.open) && s_ls_budget > 0) {
+        s_ls_budget--;
+        size_t avail;
+        const uint8_t *bti = lsv_picture(at, &avail);
+        int w, h;
+        uint8_t *rgba = decode_bti(bti, avail, &w, &h);
+        p->at = at, p->open = g_lsv.open, p->w = 0;
+        if (rgba) p->t = gfx_tex_upload(p->t, GFX_RGBA8, w, h, rgba), p->w = w, p->h = h;
+        free(rgba);
+    }
+    return p->t && p->w ? p : NULL;
+}
+static void ls_icon(bool kart, int i, float cx, float cy, float sz, float k, uint32_t tint) {
+    const LsPic *p = ls_pic(kart, i);
+    if (!p) { /* no picture: the name's first letter */
+        char c[2] = {(kart ? LSV_KART_NAMES : LSV_CHAR_NAMES)[i][0], 0};
+        tp_text_c(cx, cy - sz * 0.3f, sz * 0.6f, sz, TP_NAME_T, TP_NAME_B, c);
+        return;
+    }
+    float s = sz / (float)(p->w > p->h ? p->w : p->h), w = (float)p->w * s, h = (float)p->h * s;
+    flush();
+    s_tex = p->t;
+    quad(cx - w / 2, cy - h / 2, w, h, tint, tint, SH_IMAGE, 0, 0, (const float[4]){0, 0, 1, 1});
+    flush();
+    s_tex = s_font ? uifont_texture() : 0;
+    (void)k;
+}
+static const char *ls_name(const LsvPlayer *p, int slot) {
+    return slot == 2 ? LSV_KART_NAMES[p->kart] : LSV_CHAR_NAMES[p->ch[slot]];
+}
+/* one of the player's three boxes: driver 1, driver 2, kart (not reached yet: a question mark) */
+static void ls_slot(const LsvPlayer *p, int slot, float x, float y, float w, float h, float k, bool label) {
+    static const char *const LAB[3] = {"DRIVER 1", "DRIVER 2", "KART"};
+    bool cur = p->stage == slot, have = p->stage >= slot;
+    float lh = label ? 36 * k : 0, nh = h * 0.2f, iz = h - lh - nh - 12 * k;
+    tp_glass(x, y, w, h, k, cur);
+    if (label) tp_text_c(x + w / 2, y + 8 * k, 26 * k, w - 12 * k, TP_NAME_T, TP_NAME_B, LAB[slot]);
+    if (!have) {
+        tp_text_c(x + w / 2, y + lh + iz * 0.2f, iz * 0.6f, w, 0x6C84C0FFu, 0x40589CFFu, "?");
+        return;
+    }
+    ls_icon(slot == 2, slot == 2 ? p->kart : p->ch[slot], x + w / 2, y + lh + 6 * k + iz / 2, iz < w - 16 * k ? iz : w - 16 * k, k, 0xFFFFFFFFu);
+    tp_text_c(x + w / 2, y + h - nh - 2 * k, nh * 0.85f, w - 12 * k, cur ? C_TITLE_T : TP_NAME_T, cur ? C_TITLE_B : TP_NAME_B, ls_name(p, slot));
+}
+/* a choice's tile (the picked one: yellow rim; the partner's own character: dim, left / right passes it) */
+static void ls_tile(const LsvPlayer *p, int i, float x, float y, float s, float k) {
+    bool kart = p->stage == 2, sel = i == (kart ? p->kart : p->ch[p->stage]);
+    bool taken = p->stage == 1 && !g_lsv.free_karts && i == p->ch[0];
+    if (sel) round_box(x - 6 * k, y - 6 * k, s + 12 * k, s + 12 * k, 14 * k, cp_rim(0.15f));
+    round_box(x, y, s, s, 10 * k, sel ? 0x3C6CE8FFu : 0x0A1A58F0u);
+    ls_icon(kart, i, x + s / 2, y + s / 2, s - 12 * k, k, taken ? 0x505860FFu : 0xFFFFFFFFu);
+}
+static bool ls_all_ready(void) {
+    for (int i = 0; i < g_lsv.n; i++)
+        if (g_lsv.p[i].stage < 3) return false;
+    return true;
+}
+/* everyone ready: what happens next, large */
+static void ls_banner(float W, float y, float size, float k) {
+    bool all = ls_all_ready(), host = g_lsv.n && g_lsv.p[0].local;
+    const char *s = !all ? "WAITING FOR THE OTHER PLAYERS" : host ? "PRESS " LS_START " TO PLAY" : "WAITING FOR PLAYER 1 TO START";
+    if (all && host) {
+        float pw = 760 * k, ph = size * 1.5f;
+        round_box((W - pw) / 2 - 6 * k, y - 6 * k, pw + 12 * k, ph + 12 * k, 22 * k, cp_rim(0.15f));
+        round_box((W - pw) / 2, y, pw, ph, 18 * k, 0x1C3CA8FFu);
+        tp_text_c(W / 2, y + (ph - size) / 2, size, pw - 30 * k, C_TITLE_T, C_TITLE_B, s);
+    } else tp_text_c(W / 2, y + size * 0.25f, size * 0.7f, W - 80 * k, TP_NAME_T, TP_NAME_B, s);
+}
+
+void menu_lan_select(int w, int h) {
+    if (!g_lsv.on || menu_is_open()) return;
+    menu_font_load();
+    if (!begin(w, h, false)) return;
+    s_anim = g_lsv.t, s_ls_budget = 12;
+    float k = (float)h / 720.0f;
+    if ((float)w / 1280.0f < k) k = (float)w / 1280.0f;
+    float W = (float)w, x0 = (W - 1280 * k) / 2;
+    tp_screen(w, h, k, "CHOOSE YOUR TEAM");
+    int local[4], nl = 0, remote[LSV_PLAYERS], nr = 0;
+    for (int i = 0; i < g_lsv.n; i++) {
+        if (g_lsv.p[i].local && nl < 4) local[nl++] = i;
+        else if (!g_lsv.p[i].local) remote[nr++] = i;
+    }
+    int ch[LSV_KARTS];
+    char hint[160] = "";
+    if (nl == 1) {
+        const LsvPlayer *p = &g_lsv.p[local[0]];
+        char who[24];
+        snprintf(who, sizeof who, "PLAYER %d", local[0] + 1);
+        tp_text_c(x0 + 130 * k, 238 * k, 36 * k, 200 * k, TP_TITLE_T, TP_TITLE_B, who);
+        for (int s = 0; s < 3; s++) ls_slot(p, s, x0 + (260 + 260 * s) * k, 136 * k, 240 * k, 236 * k, k, true);
+        if (p->stage < 3) {
+            int n = lsv_choices(p, g_lsv.free_karts, ch), cols = lsv_cols(n);
+            float s = (n > 20 ? 96 : 102) * k, gap = 10 * k, gx = (W - (float)cols * s - (float)(cols - 1) * gap) / 2;
+            float gy = (n > cols ? 388 : 444) * k;
+            for (int i = 0; i < n; i++) ls_tile(p, ch[i], gx + (float)(i % cols) * (s + gap), gy + (float)(i / cols) * (s + gap), s, k);
+        } else ls_banner(W, 440 * k, 62 * k, k);
+    } else if (nl > 1) {
+        float rh = nl == 2 ? 212 * k : nl == 3 ? 160 * k : 118 * k, y = 126 * k;
+        for (int j = 0; j < nl; j++, y += rh) {
+            const LsvPlayer *p = &g_lsv.p[local[j]];
+            char who[24];
+            snprintf(who, sizeof who, "PLAYER %d", local[j] + 1);
+            float bh = rh - 14 * k, bw = bh * 1.1f < 170 * k ? bh * 1.1f : 170 * k;
+            if (bw < 150 * k) bw = 150 * k;
+            tp_text_c(x0 + 84 * k, y + bh / 2 - 16 * k, 30 * k, 140 * k, TP_TITLE_T, TP_TITLE_B, who);
+            for (int s = 0; s < 3; s++) ls_slot(p, s, x0 + 164 * k + (float)s * (bw + 14 * k), y, bw, bh, k, false);
+            float cx = x0 + 1000 * k, cy = y + bh / 2, ts = 84 * k;
+            if (p->stage >= 3) { tp_text_c(cx, cy - 22 * k, 44 * k, 440 * k, C_TITLE_T, C_TITLE_B, "READY!"); continue; }
+            int n = lsv_choices(p, g_lsv.free_karts, ch), at = 0, cur = p->stage == 2 ? p->kart : p->ch[p->stage];
+            for (int i = 0; i < n; i++)
+                if (ch[i] == cur) at = i;
+            for (int d = -2; d <= 2; d++) ls_tile(p, ch[(at + d + n * 2) % n], cx + (float)d * (ts + 8 * k) - ts / 2, cy - ts / 2, ts, k);
+        }
+    }
+    if (nr) { /* the other machines' players: what each has picked */
+        float cw = 152 * k, gap = 10 * k, cx = (W - (float)nr * cw - (float)(nr - 1) * gap) / 2, cy = 606 * k;
+        for (int j = 0; j < nr; j++, cx += cw + gap) {
+            const LsvPlayer *p = &g_lsv.p[remote[j]];
+            round_box(cx, cy, cw, 48 * k, 10 * k, p->stage >= 3 ? 0x1C6830F0u : 0x0A1A58F0u);
+            char who[8];
+            snprintf(who, sizeof who, "P%d", remote[j] + 1);
+            tp_text_c(cx + 22 * k, cy + 11 * k, 26 * k, 36 * k, TP_TITLE_T, TP_TITLE_B, who);
+            for (int s = 0; s < 3; s++) {
+                float ix = cx + (62 + 34 * (float)s) * k;
+                if (p->stage > s) ls_icon(s == 2, s == 2 ? p->kart : p->ch[s], ix, cy + 24 * k, 34 * k, k, 0xFFFFFFFFu);
+                else tp_text_c(ix, cy + 11 * k, 26 * k, 30 * k, 0x6C84C0FFu, 0x40589CFFu, "?");
+            }
+        }
+    }
+    bool ready = true;
+    for (int j = 0; j < nl; j++) ready = ready && g_lsv.p[local[j]].stage >= 3;
+    if (nl > 1 && ready) ls_banner(W, 650 * k, 40 * k, k);
+    else if (!nl) ls_banner(W, 440 * k, 62 * k, k);
+    else {
+        const LsvPlayer *p = &g_lsv.p[local[0]];
+        bool first = p->stage == 0 && g_lsv.p[0].local;
+        if (nl == 1 && p->stage >= 3) snprintf(hint, sizeof hint, "B: CHANGE");
+        else if (nl == 1)
+            snprintf(hint, sizeof hint, "A: OK    %s    X: RANDOM%s", first ? "B: LEAVE" : "B: BACK", p->stage ? "    L/R: SWAP DRIVERS" : "");
+        else snprintf(hint, sizeof hint, "A: OK    %s    X: RANDOM    L/R: SWAP DRIVERS", first ? "B: LEAVE" : "B: BACK");
+        tp_hint(w, h, k, hint);
+    }
+    if (g_lsv.fade) rect(0, 0, W, (float)h, (uint32_t)(g_lsv.fade * 255 / LSV_FADE));
     end();
 }
 

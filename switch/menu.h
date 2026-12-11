@@ -10,6 +10,9 @@ enum { GC_A, GC_B, GC_X, GC_Y, GC_Z, GC_L, GC_R, GC_START, GC_COUNT, MAP_FP = GC
 typedef struct {
     bool wide;         /* 16:9: wider game camera, race HUD at the screen edges, menus 4:3 in the middle
                           (else 4:3 pillarboxed) */
+    int ultra;         /* PC: the widescreen's shape, 0 16:9, 1 21:9, 2 32:9 (the Switch is always 16:9) */
+    int sharpen;       /* PC: SHARPEN on the picture as it goes to the screen: 0 off, 1 low, 2 medium, 3 high */
+    int ssaa;          /* PC: ANTI-ALIASING with AUTO resolution, supersampling: 0 off, 1 2x (1.5x a side), 2 4x (2x a side) */
     int show_fps;      /* 0 off, 1 FPS, 2 FPS + frame times (GAME / GX / RENDER ms) */
     int rumble;        /* 0 off, 1 low, 2 high */
     bool unlock_all;   /* every character, kart, cup and mode, this session only (never saved) */
@@ -52,6 +55,7 @@ typedef struct {
     int hud_style;     /* race HUD, single player: 0 classic (the game's), 1 modern (runtime native.c MODERN, the default), 2 dashboard (one player; more: modern), its rear-view mirror in hud_hide (HUD_MIRROR) */
     bool speed_kmh;    /* speedometer in km/h; mph (the US game's) when false */
     bool vsplit;       /* two players side by side (MULTIPLAYER > SPLIT SCREEN); top and bottom (the game's) when false */
+    bool split_objects; /* MULTIPLAYER > FULL DETAIL: the single-player course archive and objects in split screen too (battle.c) */
     int camera;        /* race camera (CAMERA VIEW): 0 the game's, 1 DRIVER FPV, 2 KART FPV (first person, the kart's front in view) */
     int drv_up, drv_forward, drv_tilt; /* DRIVER FPV: eye above and ahead of the driver's head, degrees down */
     int kart_up, kart_forward, kart_tilt; /* KART view if the kart can't be read: eye above and ahead of the driver's head, degrees down */
@@ -80,7 +84,7 @@ typedef struct {
     } pl[3];
 } Settings;
 typedef struct PlayerSet PlayerSet;
-enum { DOCKED_NATIVE, DOCKED_2X, DOCKED_1_5X, DOCKED_AUTO, DOCKED_3X, DOCKED_4X };
+enum { DOCKED_NATIVE, DOCKED_2X, DOCKED_1_5X, DOCKED_AUTO, DOCKED_3X, DOCKED_4X, DOCKED_5X, DOCKED_6X, DOCKED_8X }; /* 5X-8X: PC only */
 enum { HANDHELD_NATIVE, HANDHELD_1_25X, HANDHELD_1_5X, HANDHELD_AUTO, HANDHELD_2X, HANDHELD_3X };
 
 extern Settings g_set;
@@ -122,6 +126,10 @@ bool menu_is_open(void);
 /* Player chose CONTROLLERS: returns true once, the caller shows the system controller screen. */
 bool menu_take_controllers(void);
 bool menu_take_peer(void); /* LAN PEER picked: show the keyboard */
+/* The screen shape the game is drawn at in widescreen: 16:9, or on PC 21:9 / 32:9 (ultrawide). A
+ * 21:9 or 32:9 window close to that shape (3440 x 1440, 2560 x 1080, 5120 x 1440) gets its own exact
+ * shape, so it fills the screen with no thin bars. */
+float menu_wide_aspect(int w, int h);
 bool menu_take_fullscreen(void); /* FULL SCREEN picked (PC only): switch it */
 /* Draw the overlay (menu if open, FPS and perf line if enabled) over the default framebuffer. */
 void menu_draw(int w, int h, float fps, const char *perf);
@@ -140,6 +148,7 @@ void menu_trick_guide(int w, int h);
 /* the trick track picker over a trick battle's stage page (runtime/trick.c g_tp_page) */
 void menu_trick_pick(int w, int h);
 void menu_ct_pick(int w, int h); /* CUSTOM's pages (runtime/ctpick.c) over the game's */
+void menu_lan_select(int w, int h); /* the LAN MODE selection (runtime/lansel_view.c) over the game's */
 /* What the start-up found: the mods usable in mods/ (bit n - 1 for MODS[n - 1]) and the one this
  * session plays (0: none). */
 void menu_set_mods(unsigned found, unsigned running);

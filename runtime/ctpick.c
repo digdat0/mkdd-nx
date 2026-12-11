@@ -231,7 +231,67 @@ static bool course_exit(Ctx *c, uint8_t *M) {
     return true;
 }
 
+/* A one player SINGLE RACE's end: in place of the Grand Prix's AWARD CEREMONY / REPLAY, our own menu (CP_END). Its
+ * picks are the game's own pause choices (RaceMgr acts on them as for a Versus or Time Trial race): 1 retry, 2 the
+ * course page, 7 replay, 8 quit to the title. They are handed over as PauseManager::exec does for the results' A
+ * (US main.dol): the choice, its count down started (+0x34), the results fading (Result2D +0x1980). While the menu
+ * is up the game's results are not drawn (Result2D::mDrawFlag off), so its two options don't show behind ours. Back
+ * from a replay the results come again, and so does the menu. 2 players: the game goes to the awards with no menu. */
+static bool s_resumed; /* CHOOSE COURSE: the course page comes from the race */
+static bool end_menu(Ctx *c, uint8_t *M, PadStatus p[4]) {
+    static const int CHOICE[CP_END_N] = {1, 2, 7, 8};
+    static bool eat;
+    const uint32_t RI = 0x803B145Cu, SI = 0x803B0F34u;
+    uint32_t r13 = ctx_gpr(c, 13), pm = 0, res = 0;
+    bool up = g_ct_row && g_cp.kind == 1 && !g_lan_play && ld32(c, M, 0x803C9CE0u) == 11 && ld32(c, M, RI + 8) == 2 &&
+              ld32(c, M, 0x801271A0u) == 0x9421FFF0u; /* PauseManager::getPauseChoice: this main.dol */
+    if (up) {
+        pm = ld32(c, M, r13 - 23880);
+        res = ram_ptr(pm) ? ld32(c, M, pm + 0x20) : 0;
+        uint32_t mgr = ld32(c, M, r13 - 23608); /* RaceMgr, +0x2c bit 0: a replay */
+        up = ram_ptr(res) && ram_ptr(mgr) && (mld(c, M, r13 - 23800, 1) || g_cp.page == CP_END) && ld32(c, M, r13 - 23792) == 2 && /* the results on their menu */
+             (mld(c, M, pm + 0xe, 1) || (ld16(c, M, mgr + 0x2c) & 1)) && !mld(c, M, pm + 0xf, 1) && ld32(c, M, SI + 0x94) >= 4;
+    }
+    if (!up) {
+        if (g_cp.page == CP_END) g_cp.page = CP_NONE;
+        return false;
+    }
+    if (g_cp.page != CP_END) {
+        g_cp.page = CP_END, g_cp.sel = 0, g_cp.t = 0, g_cp.notice_t = 0, eat = true;
+        rt_log("custom: single race over, its menu");
+    }
+    mst(c, M, r13 - 23800, 1, 0); /* the game's own options not drawn */
+    g_cp.t++;
+    uint16_t held, press = input(p, &held);
+    if (eat) press = 0, eat = held != 0; /* the A that brought the menu */
+    if (press & PAD_UP) g_cp.sel = (g_cp.sel + CP_END_N - 1) % CP_END_N;
+    if (press & PAD_DOWN) g_cp.sel = (g_cp.sel + 1) % CP_END_N;
+    if (press & PAD_A) {
+        int choice = CHOICE[g_cp.sel];
+        uint32_t audio = ld32(c, M, r13 - 24008);
+        const uint32_t se[2] = {audio, 0x20002}, sec[2] = {audio, 2}, fade[2] = {audio, 40};
+        ctx_call_guest(c, 0x80115E74u, se, 2); /* the decide sound, as the results' A */
+        ctx_call_guest(c, 0x80115040u, sec, 2);
+        ctx_call_guest(c, 0x801168D0u, fade, 2);
+        if (choice != 7) /* not the replay: the next race starts from no points (SequenceInfo +0x98 each race's, +0x298 on) */
+            for (uint32_t a = 0x98; a < 0x318; a += 4) mst(c, M, SI + a, 4, 0);
+        if (choice == 1) mst(c, M, SI + 0x94, 4, 3); /* again: still the cup's last race */
+        /* the course page resumes at the cup and course played: the counter is past the cup's four courses, a course
+         * that isn't one (a black screen that never goes on) */
+        if (choice == 2) mst(c, M, SI + 0x94, 4, 0);
+        s_resumed = choice == 2;
+        mst(c, M, r13 - 23796, 4, choice); /* Result2D::mResultSelector */
+        mst(c, M, r13 - 23864, 4, choice); /* PauseManager::mPauseChoice */
+        mst(c, M, pm + 0x34, 4, 1), mst(c, M, pm + 0x38, 1, 0), mst(c, M, res + 0x1980, 4, 1);
+        g_cp.page = CP_NONE; /* gone at once; the results stay off (drawn off, so not opened again) */
+        rt_log("custom: single race menu, choice %d", choice);
+    }
+    pad_none(p);
+    return true;
+}
+
 void ct_pick_pad(Ctx *c, uint8_t *M, PadStatus p[4]) {
+    if (end_menu(c, M, p)) return;
     static bool eat;
     static int go; /* 1: the course page's exit (course_exit, else A for the game) until it goes, 2: B (back to the characters) */
     static uint32_t go_t;
@@ -251,6 +311,15 @@ void ct_pick_pad(Ctx *c, uint8_t *M, PadStatus p[4]) {
         if (g_cp.kind == 2) g_cp.page = CP_CUPS, g_cp.cup = g_ct_cup >= 0 && g_ct_cup < g_ct_ncups ? g_ct_cup + 1 : g_ct_ncups ? 1 : 0;
         else grid_open(-1, g_ct_single);
         rt_log("custom: %s page (%d tracks, %d cups)", g_cp.kind == 2 ? "cups" : "courses", cp_tracks(), g_ct_ncups);
+    }
+    /* from a race the page starts on its way to the OK prompt (+0x384 1), a way a Grand Prix never finishes: back to
+     * picking, as from the characters, so the pick and B both work */
+    if (s_resumed && course) {
+        uint32_t sq = ld32(c, M, 0x803CBE20u), cs = ram_ptr(sq) ? ld32(c, M, sq + 0x10 + 3 * 4) : 0;
+        if (ram_ptr(cs) && ld32(c, M, cs + CS_STATE) == 1 && ld32(c, M, cs + 0x384) == 1) {
+            mst(c, M, cs + 0x384, 4, 0);
+            s_resumed = false;
+        }
     }
     if (g_cp.page == CP_NONE && !go) return;
     g_cp.t++;

@@ -9,7 +9,6 @@ state while the others are shown:
     Wii Characters tools/wiichar.py              a Mario Kart Wii driver (.szs) -> a character folder
     Wii Karts     tools/wiikart.py               a Mario Kart Wii kart (.szs) -> an extra kart folder
     Wii Batch     tools/wiibatch.py              many Mario Kart Wii drivers and karts at once
-    Wii Tracks    tools/wiitracks.py             Mario Kart Wii custom tracks (+ lap music) -> mods/tracks folders
     Battle Routes tools/route_editor.py          the routes the computer karts drive in battles
     Coins         tools/coin_editor.py           the coins on each race course
     Languages     tools/langpack.py              a PAL disc's French, German, Italian, Spanish, a Japanese disc's Japanese -> mods/lang
@@ -51,9 +50,6 @@ TOOLS = [
     ("Batch WiiMK (beta)", "Wii Batch", "Convert many Mario Kart Wii drivers and karts (.szs files or folders of mods) at "
      "once: a list like the Characters page's, with a preview of each, written as characters and extra karts.",
      "Wii-Characters", "wiibatch", ""),
-    ("Convert WiiMK Tracks (beta)", "Wii Tracks", "Convert Mario Kart Wii custom tracks (course .szs files or a track pack's "
-     "folder) into custom tracks with their lap music: a list with a map preview of each, written as tracks/ folders.",
-     "", "wiitracks", ""),
     ("Battle Routes", "Battle Routes", "Edit the routes the computer karts drive in single player battles, on the game's "
      "arena maps.", "Route-Editor", "routes", ""),
     ("Coins", "Coins", "Place the coins on each race course (GAME > COINS), on the game's course maps, or start from the "
@@ -84,9 +80,6 @@ def make_tool(kind, frame):
     if kind == "wiibatch":
         import wiibatch
         return wiibatch.gui(frame)
-    if kind == "wiitracks":
-        import wiitracks
-        return wiitracks.gui(frame)
     if kind == "langs":
         import langpack
         return langpack.gui(frame)

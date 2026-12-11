@@ -73,7 +73,7 @@ enum { BLEND_OPAQUE, BLEND_SORTED };
 /* Complete pixel-pipeline state of a batch, evaluated per pixel by the TEV shader. */
 typedef struct {
     /* Per stage: [colour env, alpha env, order, ksel], order = map | texcoord << 4 | enable << 7 |
-     * ras channel << 8, ksel = konst colour sel | konst alpha sel << 8. */
+     * ras channel << 8 | projected coordinate << 12, ksel = konst colour sel | konst alpha sel << 8. */
     uint32_t stages[16][4];
     float regs[4][4];      /* PREV, C0, C1, C2 (signed 11-bit range scaled so 1.0 = 255) */
     float konst[4][4];
@@ -84,6 +84,12 @@ typedef struct {
     float fog_color[4];    /* [r, g, b, fsel | proj << 3] */
     uint64_t textures[8];  /* texture cache keys (0 = none) */
     int blend;
+    /* Indirect texturing (not drawn yet: recorded for the diagnostics, gx_dump_frame and the
+     * logs/mkdd.log "gx-diag" lines): ind_n = indirect stages (gen mode bits 16-18), ind_ref =
+     * BP 0x27 (map | coord << 3 per stage, 6 bits each), ind_ss = BP 0x25 / 0x26 (coordinate
+     * scales), ind_mtx = BP 0x06-0x0E (three 2x3 matrices, 3 registers each), ind_cmd = BP 0x10 +
+     * stage (each TEV stage's indirect command). */
+    uint32_t ind_n, ind_ref, ind_ss[2], ind_mtx[9], ind_cmd[16];
 } TevState;
 
 typedef struct {
@@ -124,6 +130,32 @@ typedef struct Frame {
  * (they change from run to run); without the mask it read past RAM and the icon vanished. */
 static inline uint32_t gx_phys(uint32_t reg) { return (reg << 5) & 0x03FFFFFFu; } /* gc_core.h RAM_MASK */
 static inline uint64_t rt_key(uint32_t addr, uint32_t mode) { return RT_TAG | ((uint64_t)(mode & 0xFFFF) << 32) | addr; }
+/* One of the two screen-sized layers of the game's distance heat haze (ShimmerScreen::levelDraw): far
+ * pixels, picked by a depth copy, are repainted from a half-size colour copy, warped by an indirect
+ * texture. Indirect texturing isn't drawn here, so all they do is soften the distance, at a high fill
+ * cost; the renderers skip them (config/dk_haze draws them). Matched by their three colour stages. */
+static inline bool tev_far_haze(const TevState *t) {
+    return (t->params[0] & 31) == 3 && !(t->pipe[0] & 1) && (t->textures[0] >> 48) == (RT_TAG >> 48) &&
+           (t->textures[2] >> 48) == (RT_TAG >> 48) && (t->stages[0][0] & 0xFFFFFF) == 0x1382CF &&
+           (t->stages[1][0] & 0xFFFFFF) == 0x1348CF && (t->stages[2][0] & 0xFFFFFF) == 0x00FFF8;
+}
+
+/* Does batch t sample the copy at RAM address addr? */
+static inline bool tev_reads_copy(const TevState *t, uint32_t addr) {
+    for (unsigned m = 0; m < 8; m++)
+        if ((t->textures[m] >> 48) == (RT_TAG >> 48) && (uint32_t)t->textures[m] == addr) return true;
+    return false;
+}
+
+/* Is the copy made before batch `at` into addr read by the haze layers and nothing else? Then it
+ * isn't needed while they are skipped. */
+static inline bool frame_haze_copy(const Frame *f, uint32_t at, uint32_t addr) {
+    if (at >= f->batches.len || !tev_far_haze(&f->batches.data[at].tev) || !tev_reads_copy(&f->batches.data[at].tev, addr))
+        return false;
+    for (size_t i = 0; i < f->batches.len; i++)
+        if (!tev_far_haze(&f->batches.data[i].tev) && tev_reads_copy(&f->batches.data[i].tev, addr)) return false;
+    return true;
+}
 
 typedef struct GxTexture {
     uint64_t key;

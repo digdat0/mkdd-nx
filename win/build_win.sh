@@ -54,5 +54,5 @@ done
 jobs+=("gcc -c data_win.S -I../switch -I../assets -o $OUT/obj/data_win.o" "gcc -c $RS -I../routes -o $OUT/obj/routes_data.o")
 echo "${#jobs[@]} files to compile"
 printf '%s\n' "${jobs[@]}" | xargs -P "$JOBS" -I{} sh -c '{} || exit 255'
-gcc -o "$OUT/MKDD-NX.exe" "$OUT"/obj/*.o -static -mwindows -l:libzstd.a -l:libSDL2.a -l:liblzma.a -lm -lpthread -lwinmm -lpsapi -lws2_32 -lgdi32 -lopengl32     -lcomctl32 -lcomdlg32 -lshell32 -limm32 -lole32 -loleaut32 -lversion -luuid -ladvapi32 -lsetupapi -lcfgmgr32 -ldinput8 -luxtheme -ldwmapi -lwinhttp -lbcrypt
+gcc -o "$OUT/MKDD-NX.exe" "$OUT"/obj/*.o -static -mwindows -l:libzstd.a -l:libSDL2.a -l:libiconv.a -l:liblzma.a -lm -lpthread -lwinmm -lpsapi -lws2_32 -lgdi32 -lopengl32     -lcomctl32 -lcomdlg32 -lshell32 -limm32 -lole32 -loleaut32 -lversion -luuid -ladvapi32 -lsetupapi -lcfgmgr32 -ldinput8 -luxtheme -ldwmapi -lwinhttp -lbcrypt
 echo "built $OUT/MKDD-NX.exe ($VER)"
