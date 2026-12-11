@@ -4,7 +4,6 @@ Static recompilation of the GameCube game Mario Kart: Double Dash!! for Nintendo
 **No game code or data is in this repository.** 
 **Bring your own legally dumped disc image of Mario Kart: Double Dash!! (USA, GM4E01). We do not condone piracy and will not respond to requests for game image files!**
 
-
 Note: This is an AI assisted project. 
 
 ## Features
@@ -27,8 +26,9 @@ Note: This is an AI assisted project.
 - **Single player battles** against three CPUs on the game's 6 arenas and MKDD Plus's 24. See [Battle mode](#battle-mode).
 - **Versus with CPUs:** 2 to 4 player Versus races filled with computer karts, up to 8. See [Versus with CPUs](#versus-with-cpus).
 - **LAN play over Wi-Fi** between Switches and PCs, no adapters. See [LAN play](#lan-play).
-- Jump button, 1 to 7 laps per race.
-- Cheats: no weight classes, any special item, stronger mini-turbos, perfect starts, unlock all (your save is never touched).
+- Jump button
+- Rear-view look action
+- Cheats: no weight classes, any special item, stronger mini-turbos, perfect starts, unlock all (your save is never touched), set 1 to 7 laps per race.
 
 **Players and controls**
 
@@ -66,7 +66,7 @@ You can have up to 256 characters and 128 karts, so from the above you should be
 - [MKDD Plus](https://github.com/digdat0/mkdd-nx/wiki/MKDD-Plus) 3.3, with its stereo music.
 - [Retro Track Grand Prix](https://github.com/digdat0/mkdd-nx/wiki/Retro-Track-Grand-Prix) 2.1, Baby Mode and Classic.
 - [HD textures](https://github.com/digdat0/mkdd-nx/wiki/HD-Textures-App).
-- French, German, Italian or Spanish, with the [language files](https://github.com/digdat0/mkdd-nx/wiki/Languages) from your own PAL disc, or Japanese from your own Japanese disc.
+- French, German, Italian or Spanish, with the [language files](https://github.com/digdat0/mkdd-nx/wiki/Languages) from your own PAL disc or Japanese disc.
 - Up to 256 [custom characters](https://github.com/digdat0/mkdd-nx/wiki/Characters-App) and [extra karts](https://github.com/digdat0/mkdd-nx/wiki/Extra-Karts).
 - Mario Kart Wii [drivers](https://github.com/digdat0/mkdd-nx/wiki/Wii-Characters) and [karts](https://github.com/digdat0/mkdd-nx/wiki/Wii-Karts), converted with MKDD-NX Tools; characters can also be exported for a real GameCube.
 
@@ -127,7 +127,7 @@ The folders are the same as on the Switch, so the Switch's `switch/MKDD-NX` fold
 mods) can be copied over as it is. Launcher, keyboard keys and controllers:
 [Windows](https://github.com/digdat0/mkdd-nx/wiki/Windows).
 
-### On Linux (new, not heavily tested yet)
+### On Linux (new-ish, not heavily tested yet)
 
 1. Download `MKDD-NX-x86_64.AppImage` from the releases (x64, glibc 2.39 or newer: Ubuntu 24.04,
    Fedora 40, current SteamOS or later; a GPU with OpenGL 4.5; SDL2, which desktop distros ship).
@@ -149,10 +149,6 @@ echo 'SUBSYSTEM=="usb", ATTRS{idVendor}=="057e", ATTRS{idProduct}=="0337", TAG+=
 sudo udevadm control --reload-rules
 ```
 
-The Linux build is new and has only had light testing. If something doesn't work, please open an
-issue on [GitHub](https://github.com/digdat0/mkdd-nx/issues) with your distro, GPU and the `logs`
-folder (see [Reporting bugs](#reporting-bugs)).
-
 ### App folder
 
 The app creates three folders next to the `.nro` and the disc image:
@@ -165,37 +161,13 @@ The app creates three folders next to the `.nro` and the disc image:
 
 ### Controls
 
-Up to 4 players. Controllers become players in order: wireless controllers as the system numbers
-them, then the console in handheld mode (so a Pro Controller is player 1 as soon as it wakes, and
-the attached Joy-Cons are player 2). **Controls > Sync controllers** in the - menu opens the system screen for pairing,
-the player order and single Joy-Cons (L + R pairs two Joy-Cons; one Joy-Con alone: hold it sideways
-and press SL + SR). A Joy-Con left on its own for 2 seconds becomes a single sideways controller by
-itself. Connects and disconnects are logged (`pad:` lines in `mkdd.log`). Full details:
-[Controls](https://github.com/digdat0/mkdd-nx/wiki/Controls).
-
-- **Handheld, Pro Controller, Joy-Con pair:** A/B/X/Y as on the GameCube, + = Start,
-  ZR = R (drift), R = Z, left stick (or the D-pad) = control stick. ZL = L (drift / co-op rider slide
-  left), JUMP has no button until you give it one in Button mapping, L or Y = rear view in races, right stick click = Kart FPV on and off, right stick
-  sideways = free camera. Remappable in the menu (applies to all of these; **Reset** on the Button
-  mapping page gives these defaults again). In menus L and R are both Z, as before.
-- **Single Joy-Con, held sideways (rail on top):** the stick steers as held, the four face buttons
-  sit where a GameCube pad's A (right), B (bottom), X (top) and Y (left) are, in races and menus;
-  SL and SR = drift, the shoulder or stick click = Z, + or ZL / ZR = Start (- too for players 2-4).
-  Remappable for driving on its own page (**Controls > Joy-Con sideways**). Player 1 on a single
-  right Joy-Con opens the menu with stick click + +. HOME and Capture belong to the system and
-  can't be remapped.
-- **GameCube controller (official adapter):** its own layout, with analog L/R. Player 1 opens the menu by
-  holding Z and pressing Start.
-
-Rumble works on controllers with HD Rumble and on GameCube controllers.
+See [Controls](https://github.com/digdat0/mkdd-nx/wiki/Controls).
 
 ### Options menu (-)
 
 Press **-** at any time for the options menu: **Game**, **Graphics**, **Camera**, **Controls**,
 **Multiplayer**, **Mods**, **Cheats**, **Update** and **Debug**. The game pauses while it is open
-(except in LAN play, where the game carries on behind it). To keep cheats away from children,
-**Controls > Open Menu** can require holding **-** for 3 or 5 seconds (off by default). Every option is
-described on the [Options Menu wiki page](https://github.com/digdat0/mkdd-nx/wiki/Options-Menu). Settings are saved to `config/settings.ini`.
+(except in LAN play, where the game carries on behind it). 
 
 ## Battle mode
 
@@ -204,30 +176,11 @@ three computer karts (on by default: **Game > Single player battle mode**). With
 page shows **Battle**; pick Balloon Battle, Shine Thief or Bob-omb Blast and an arena as usual. In 2
 and 3 player battles, computer karts fill the empty places up to 4.
 
-**Game > Single player battle mode > Battle karts** sets how many karts a single player battle has, 4 to 8 (you and up to seven
-computer karts). The computer karts can be any character, unlocked or not. **Bob-omb hits to
-win** makes a single player Bob-omb Blast last longer, 4 (the game's own) to 20 hits: the score still shows 4 stars,
-each lighting after its share of the hits, and being hit takes one hit off.
-
-- **Arenas:** the game's six and all 24 of MKDD Plus's.
-- **The CPUs** drive routes made for each arena (the game has none for battles), built into the
-  `.nro`: nothing to install. Each battle they take different routes. They go for item boxes, chase
-  and aim at the nearest karts (shells forward or backward, bananas behind them), steal the Shine,
-  and run when they're down to their last balloon. One stuck on a wall or an object backs out and
-  rejoins its route. Smaller arenas are fiercer, bigger ones calmer.
-- **Your own routes:** MKDD-NX Tools' Battle Routes (Windows and Mac, from the releases) edits them; a
-  `mods/routes/<key>.txt` in the app folder (or the older `routes/`) is used instead of the built-in route for that arena. See the
-  [Route Editor wiki page](https://github.com/digdat0/mkdd-nx/wiki/Route-Editor), and [docs/BATTLE_ROUTES.md](docs/BATTLE_ROUTES.md) for the
-  automatic route maker and the file format. The built-in routes are in the [routes](routes) folder.
-
 ## Versus with CPUs
 
 The GameCube game's Versus races have only the players' karts. **Game > Versus CPUs** in the − menu
 (OFF by default) fills a 2, 3 or 4 player Versus race with computer karts up to 4, 5, 6, 7 or 8
-karts, from the next race. The computer karts are picked as in a Grand Prix (two characters not
-taken by a player, the heavier one's kart), drive at the engine class chosen on the mode page, and
-start from the Grand Prix's grid when there are more than 4 karts. The race ends when every
-player has finished. Off in LAN play; Time Trial, Grand Prix and the battles are unchanged.
+karts, from the next race. 
 
 ## LAN play
 
@@ -236,27 +189,9 @@ it over Wi-Fi instead: turn on **Multiplayer > LAN play** in the − menu on eac
 **Restart now**, then pick **Wi-Fi mode** on the title screen. Every console needs this version of
 MKDD-NX, and all of them must be on the same Wi-Fi network.
 
-- Each player picks their own character pair and kart (the original game hands them out at random),
-  through AdolescentSeagull's LAN Character/Kart Selection, built in: use a clean disc image, not one
-  with that patch applied. Retro Track Grand Prix uses its own newer version of that selection.
-- **Standard game or Retro Track Grand Prix** (including Baby Mode and Classic), the same level pack
-  on every console. MKDD Plus hasn't been tested.
-- From the first Wi-Fi mode screen until the app restarts, the port's gameplay changes (cheats,
-  laps, any kart, single player battle CPUs) are off on every console, so all of them play the
-  same race.
-- In a race, + opens a pause screen with **Continue** and **Quit**, but the race carries on behind
-  it. **Quit** leaves the session and goes back to the title screen.
-- Networks that block broadcasts (some guest or office Wi-Fi): set **LAN peer** to the other
-  console's address, which is shown on the same page.
-
 Setup and troubleshooting: [LAN Play wiki page](https://github.com/digdat0/mkdd-nx/wiki/LAN-Play).
 
-## Custom tracks and cups
-
-The mode page has two extra rows: **Single Race** (one race against CPUs on any course) and
-**Custom Cup** (a four-race Grand Prix you put together). Both work with the game's 16 courses as they are; no custom tracks are included.
-
-After a one player Single Race you can **Race Again**, **Choose Course**, **Watch Replay** or **Quit to Title**.
+## Custom tracks 
 
 To add custom tracks:
 
@@ -266,8 +201,7 @@ To add custom tracks:
    `switch/MKDD-NX/mods/tracks/`).
 3. Start the game again, then pick **Single Race** or **Custom Cup**.
 
-Both rows are for the standard game in English only (**Mods > Level pack** OFF), not in LAN play. Battle arenas are
-skipped. Folder layout, cups and troubleshooting:
+Folder layout, cups and troubleshooting:
 [wiki: Custom Tracks](https://github.com/digdat0/mkdd-nx/wiki/Custom-Tracks).
 
 ## Mods
@@ -317,10 +251,6 @@ only the port's own messages.
 ## Build
 
 See [Build Instructions](https://github.com/digdat0/mkdd-nx/wiki/Build-Instructions) on the wiki: one command builds `MKDD-NX.nro` from your disc image.
-
-How the port works, and how it is tested: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
-Lessons from building it, as a guide for porting another game you own the same way:
-[docs/RECOMP_PORT_GUIDE.md](docs/RECOMP_PORT_GUIDE.md).
 
 ## Credits and licence
 
