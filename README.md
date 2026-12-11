@@ -19,39 +19,39 @@ Note: This is an AI assisted project.
 
 **Gameplay**
 
-- **Trick Style:** a new mode on the mode page (1 or 2 players): 2-minute trick battles against CPUs on 16 original tracks in 4 cups, one track or a whole cup, scored on tricks, combos and signature tricks. Built on your machine from your own disc, nothing from the game in the download. See [Tricks](https://github.com/digdat0/mkdd-nx/wiki/Tricks#trick-style-tracks-and-cups).
-- **Single Race and Custom Cup:** one race on any course, or a four-race cup you put together, with the game's courses or community-made ones. See [Custom tracks and cups](#custom-tracks-and-cups).
-- **Tricks:** hold the D-pad in the air to flip and spin, double-tap for specials, rider tricks and poses on JUMP; landings are graded and a straight one boosts. See [Tricks](https://github.com/digdat0/mkdd-nx/wiki/Tricks).
-- **Drafting:** a slipstream boost behind other karts.
-- **Single player battles** against three CPUs on the game's 6 arenas and MKDD Plus's 24. See [Battle mode](#battle-mode).
-- **Versus with CPUs:** 2 to 4 player Versus races filled with computer karts, up to 8. See [Versus with CPUs](#versus-with-cpus).
-- **LAN play over Wi-Fi** between Switches and PCs, no adapters. See [LAN play](#lan-play).
-- Jump button
-- Rear-view look action
+- Trick Style: a new mode on the mode page (1 or 2 players): 2-minute trick battles against CPUs on 16 original tracks in 4 cups, one track or a whole cup, scored on tricks, combos and signature tricks. Built on your machine from your own disc, nothing from the game in the download. See [Tricks](https://github.com/digdat0/mkdd-nx/wiki/Tricks#trick-style-tracks-and-cups).
+- Single Race and Custom Cup:** one race on any course, or a four-race cup you put together, with the game's courses or community-made ones. See [Custom tracks and cups](#custom-tracks-and-cups).
+- Tricks: hold the D-pad in the air to flip and spin, double-tap for specials, rider tricks and poses on JUMP; landings are graded and a straight one boosts. See [Tricks](https://github.com/digdat0/mkdd-nx/wiki/Tricks).
+- Custom character support and more characters per page
+- Custom Kart support + Wii Kart conversion
+- Drafting: a slipstream boost behind other karts.
+- Single player battles against three CPUs on the game's 6 arenas and MKDD Plus's 24. See [Battle mode](#battle-mode).
+- Versus with CPUs: 2 to 4 player Versus races filled with computer karts, up to 8. See [Versus with CPUs](#versus-with-cpus).
+- LAN play over Wi-Fi between Switches and PCs, no adapters. See [LAN play](#lan-play).
+- Jump button with three jump heights
+- Rear-view look action in all race views
+   Race HUD styles: Classic, Modern and Dashboard (speed dial and rear-view mirror), MPH or KMH, every piece can be hidden.
+- [Coins](https://github.com/digdat0/mkdd-nx/wiki/Coins) on every race course in Grand Prix and Versus, mods' courses too; place your own with MKDD-NX Tools (`mods/coins/`).
 - Cheats: no weight classes, any special item, stronger mini-turbos, perfect starts, unlock all (your save is never touched), set 1 to 7 laps per race.
 
 **Players and controls**
 
 - Up to 4 players, side-by-side split screen for two.
-- **Full detail** split screen (**Multiplayer > Full detail**, off by default): the single player courses and objects with 2 to 4 players.
+- Full detail split screen (Multiplayer > Full detail, off by default): the single player courses and objects with 2 to 4 players.
 - Each player gets their own camera and button mapping.
 - Button remapping, single sideways Joy-Cons, GameCube controllers, rumble.
 
-**Camera**
+**Camera + Graphics**
 
-- **Driver FPV and Kart FPV** first person, tuned per kart.
-- Rear view, camera height and distance, and a 360° free camera.
+- Standard, Driver FPV and Kart FPV first person, tuned per kart.
+- Rear view, camera height and distance, and a 360° free camera right right stick.
 - Field of view from Normal to Wideee.
-
-**Graphics**
-
 - Close to 60 fps at stock Switch clocks.
 - True 16:9: a wider camera, not a stretch. 21:9 and 32:9 ultrawide on Windows and Linux.
 - Windows and Linux: render resolution up to 8x, supersampling anti-aliasing, sharpening, and even frame pacing on 120, 180 and 240 Hz screens.
 - Up to 4x resolution docked and 3x handheld, with an Auto mode that keeps the frame rate.
 - Anisotropic filtering and colour options.
-- Race HUD styles: Classic, Modern and Dashboard (speed dial and rear-view mirror), MPH or KMH, every piece can be hidden.
-- [Coins](https://github.com/digdat0/mkdd-nx/wiki/Coins) on every race course in Grand Prix and Versus, mods' courses too; place your own with MKDD-NX Tools (`mods/coins/`).
+
 
 **Mods** (see [Mods](#mods))
 
@@ -60,8 +60,8 @@ Out of respect for the creators of the level packs/mods and karts/characters (an
 - ModPack (~5gb): https://mega.nz/file/lU9AUCTC#ie06ylHubmseaxxXty86yR9pq8ZP8Hr1NYyeQ1CePqE
 - CharacterPack (~120mb): https://mega.nz/file/VAtiACBY#z0jx17eFgGhZPSsuRJFDgLzdrBHGrDV2bdCC_no6uoE
 - Kart Pack (~100mb): https://mega.nz/file/EVcTWJJY#ng2ZDqrsLPgVV8Eoe45PoGh9YLtC2nIwFlm-UEjqCcE
-
-You can have up to 256 characters and 128 karts, so from the above you should be able to pick a good selection. You can use the MKDD-NX-Tools.exe to drop a bunch folders in at once (may take a few mins to load/process) and you can click through and preview them.
+  
+You can have up to 256 characters, 128 karts and 256 custom tracks. 
 
 - [MKDD Plus](https://github.com/digdat0/mkdd-nx/wiki/MKDD-Plus) 3.3, with its stereo music.
 - [Retro Track Grand Prix](https://github.com/digdat0/mkdd-nx/wiki/Retro-Track-Grand-Prix) 2.1, Baby Mode and Classic.
