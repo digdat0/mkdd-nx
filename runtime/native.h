@@ -34,6 +34,7 @@
     X(changeText__9SceneMenuFv, "r", '-', 1) \
     X(setVSMGRank__6Goal2DFv, "r", '-', 1) \
     X(loadCrsData__6CourseFb, "rr", '-', 1) \
+    X(__ct__7GameAppFUlPCcPv, "rrrr", 'r', 1) \
     X(FUN_802b1f60, "", 'r', 1) \
     X(FUN_80226f1c, "rrr", 'r', 1) \
     X(FUN_802b2174, "rr", 'r', 0) \

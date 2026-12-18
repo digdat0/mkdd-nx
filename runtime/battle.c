@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "charpack.h"
+#include "drivers.h"
 #include "customtrack.h"
 #include "coins.h"
 #include "route.h"
@@ -156,6 +157,37 @@ static void starts_add(Ctx *c, uint8_t *M, uint32_t bol, uint32_t mem, int karts
     }
     mst(c, M, mem + 0x3b, 1, (uint32_t)n);
     mst(c, M, mem + 0x58, 4, BOL_START_MEM);
+}
+/* GameApp::GameApp(size, name, mem): an app's heap, JKRExpHeap::create(mem, size) when mem is given, else
+ * size bytes of the system heap (SDA -0x56ac). RaceApp asks for 6 MB (0x600000): enough for the split
+ * screen's L copy of a course, not for the full course and its single player objects (g_split_objects)
+ * on the bigger courses, where it ran out by the third race of a cup and Result2D got no pictures for
+ * some rows (the GP results with rows and digits missing). In split screen with g_split_objects RaceApp
+ * gets up to RACE_HEAP_WANT bytes of the system heap instead, as much as its largest free block allows
+ * (less RACE_HEAP_SPARE for what the race allocates there itself). It stays in MEM1: the game's DMA (ARAM
+ * to main RAM) does not reach the pool's addresses above 32 MB. */
+#define RACE_HEAP_GAME 0x600000u
+#define RACE_HEAP_WANT (12u << 20)
+#define RACE_HEAP_SPARE (1u << 20)
+uint64_t i___ct__7GameAppFUlPCcPv(Ctx *c, uint8_t *M, ARGS) {
+    UNUSED_ARGS;
+    char name[8] = {0};
+    for (uint32_t i = 0; i < 7 && ram_ptr((uint32_t)a2 + i); i++) name[i] = (char)mld(c, M, (uint32_t)a2 + i, 1);
+    int players = (int16_t)ld16(c, M, RACE_INFO + 0x1e);
+    if (g_split_objects && players >= 2 && (uint32_t)a1 == RACE_HEAP_GAME && !(uint32_t)a3 && !strncmp(name, "Race", 4)) {
+        uint32_t sys = ld32(c, M, ctx_gpr(c, 13) - 0x56ac);
+        uint32_t big = IS_RAM(sys) ? sel_call(c, 0x80014D3Cu, sys, 0, 0, 0, 0) : 0; /* JKRHeap::getFreeSize: an ExpHeap's largest free block */
+        uint32_t size = big > RACE_HEAP_SPARE ? big - RACE_HEAP_SPARE : 0;
+        if (size > RACE_HEAP_WANT) size = RACE_HEAP_WANT;
+        size &= ~0xFFFFu;
+        /* (sel_call ran guest code: the arguments set again) */
+        ctx_set_gpr(c, 3, (uint32_t)a0);
+        ctx_set_gpr(c, 4, size > RACE_HEAP_GAME ? size : RACE_HEAP_GAME);
+        ctx_set_gpr(c, 5, (uint32_t)a2);
+        ctx_set_gpr(c, 6, 0);
+    }
+    ctx_call_orig(c, g_native_addr[NAT___ct__7GameAppFUlPCcPv]);
+    return (uint32_t)ctx_gpr(c, 3);
 }
 /* the route's CL points (s_cl_n, their file data from s_cl_mem + 0x80), its networks (s_nets,
  * network k from point s_net_start[k]) and each kart's: computers' karts one each, in turn
