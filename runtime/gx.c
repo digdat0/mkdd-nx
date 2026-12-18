@@ -745,7 +745,10 @@ static uint64_t texture_inner(unsigned map) {
         size_t n = fmt == 8 ? 32 : 512;
         if (tlut_addr + n <= TMEM_SIZE) h64 ^= fnv_bytes(FNV_INIT, G.tmem + tlut_addr, n);
     }
-    uint32_t ck_parts[6] = {addr, fmt, w, h, paletted ? tlut_addr : 0, tlut_fmt};
+    /* The sampler state (TX_SETMODE0/1: wrap, filter, LOD) is part of the key: one image is drawn with
+     * clamp by one material and repeat by another (Rainbow Road: an environment-mapped model samples
+     * the road's rainbow clamped, the road's top surface with repeat), and the texture keeps its own wrap and levels. */
+    uint32_t ck_parts[8] = {addr, fmt, w, h, paletted ? tlut_addr : 0, tlut_fmt, G.bp[mode_r], G.bp[mode_r + 4]};
     uint64_t ck = fnv_bytes(FNV_INIT, ck_parts, sizeof ck_parts), cached;
     /* Seen before: reuse the key while the store still holds the texture. The store evicts the
      * oldest additions past its budget, also textures still in use; the renderer keeps its own
