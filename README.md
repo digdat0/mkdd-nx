@@ -63,6 +63,7 @@ Out of respect for the creators of the level packs/mods and karts/characters (an
 - CharacterPack (~120mb): https://mega.nz/file/VAtiACBY#z0jx17eFgGhZPSsuRJFDgLzdrBHGrDV2bdCC_no6uoE
 - Kart Pack (~100mb): https://mega.nz/file/EVcTWJJY#ng2ZDqrsLPgVV8Eoe45PoGh9YLtC2nIwFlm-UEjqCcE
 - Track Pack (~8gb): https://mega.nz/file/xVERQQpa#HEtWUZNBbtOjexkZdDVfwn0vbM5FdqN9QP6L8Bn-_Oo
+- Custom Items (~1mb): https://mega.nz/file/lRlWVJxS#yPLjLqgam4LsMHWQhTvghcCqpVnZIBD4OPVwZlHWvEo
   
 You can have up to 256 characters, 128 karts and 256 custom tracks. 
 
