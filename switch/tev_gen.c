@@ -5,7 +5,8 @@
  * Here the configuration that selects code paths is baked into GLSL instead (one program per
  * distinct configuration); colours, konst values, alpha references and fog parameters stay in the
  * same Tev uniform block, so a specialised program is a drop-in replacement for the uber shader.
- * Semantics follow TEV_FS line by line. Pure C (no renderer calls) so the PC build can test it. */
+ * Semantics follow TEV_FS line by line. Pure C (no renderer calls) so the PC build can test it.
+ * Indirect texturing (only here, not in TEV_FS) as Dolphin's: static matrices; no dynamic S/T matrices, no bump alpha. */
 #include "tev_gen.h"
 #include "shaders_glsl.h"
 #include <stdarg.h>
@@ -13,6 +14,17 @@
 #include <string.h>
 
 static inline uint32_t bitsu(uint32_t v, uint32_t lo, uint32_t n) { return (v >> lo) & ((1u << n) - 1); }
+
+/* Indirect texturing (BP 0x10 + stage, Dolphin's TevStageIndirect): a TEV stage whose indirect
+ * command does anything moves its texture coordinate by an offset from an indirect lookup. */
+static bool ind_stage_on(uint32_t cmd) { return (cmd & 0x1FFFFF) != 0; }
+bool tev_gen_indirect(const TevState *t) {
+    unsigned n = t->params[0] > 16 ? 16 : t->params[0];
+    for (unsigned s = 0; s < n; s++)
+        if (ind_stage_on(t->ind_cmd[s])) return true;
+    return false;
+}
+static int s11(uint32_t v) { return (int)(v << 21) >> 21; }
 
 uint64_t tev_shader_key(const TevState *t) {
     unsigned n = t->params[0] > 16 ? 16 : t->params[0];
@@ -29,6 +41,12 @@ uint64_t tev_shader_key(const TevState *t) {
     MIX(t->params[1] >> 24 & 0xFF);
     MIX(t->params[2]);
     MIX((uint32_t)t->fog_color[3]);
+    if (tev_gen_indirect(t)) {
+        MIX(t->ind_n); MIX(t->ind_ref); MIX(t->ind_ss[0]); MIX(t->ind_ss[1]);
+        for (unsigned i = 0; i < 9; i++) MIX(t->ind_mtx[i]);
+        for (unsigned s = 0; s < n; s++) MIX(t->ind_cmd[s]);
+        for (unsigned m = 0; m < 8; m++) MIX(t->ind_dims[m]);
+    }
 #undef MIX
     return h ? h : 1;
 }
@@ -118,13 +136,55 @@ size_t tev_gen_fs(const TevState *t, char *dst, size_t cap) {
            "vec4 tx, ras, kc; float ka; vec3 ca, cb, cc, cd, col; float aa, ab, ac, ad, alpha;\n");
     static const char *uvn[4] = {"v_uv01", "v_uv23", "v_uv45", "v_uv67"};
     bool rgb_in[4] = {false}, a_in[4] = {false}; /* register known to be within 0..1 */
+    /* indirect lookups (Dolphin's iindtex): each indirect stage's map at its coordinate divided by 2^scale,
+     * as 8-bit values in the order alpha, blue, green */
+    bool ind = tev_gen_indirect(t);
+    if (ind) {
+        out(b, "ivec3 IT[4] = ivec3[4](ivec3(0), ivec3(0), ivec3(0), ivec3(0)); ivec2 TC = ivec2(0);\n");
+        for (unsigned i = 0; i < t->ind_n && i < 4; i++) {
+            uint32_t map = bitsu(t->ind_ref, 6 * i, 3), tc = bitsu(t->ind_ref, 6 * i + 3, 3);
+            uint32_t ss = bitsu(t->ind_ss[i >> 1], 8 * (i & 1), 4), ts = bitsu(t->ind_ss[i >> 1], 8 * (i & 1) + 4, 4);
+            out(b, "IT[%u] = ivec3(round(texture(tex%u, %s.%s / vec2(%.1f, %.1f)).abg * 255.0));\n", i, map,
+                uvn[tc >> 1], tc & 1 ? "zw" : "xy", (double)(1u << ss), (double)(1u << ts));
+        }
+    }
     for (unsigned s = 0; s < n; s++) {
         uint32_t cenv = t->stages[s][0], aenv = t->stages[s][1], order = t->stages[s][2], ksel = t->stages[s][3];
         uint32_t map = order & 7, tc = (order >> 4) & 7, en = (order >> 7) & 1, chan = (order >> 8) & 7;
         char sw[6], kexpr[64];
         out(b, "// stage %u\n", s);
         swizzle(swap, (aenv >> 2) & 3, sw);
-        if (en && !((order >> 12) & 1)) out(b, "tx = texture(tex%u, %s.%s)%s;", map, uvn[tc >> 1], tc & 1 ? "zw" : "xy", sw);
+        uint32_t ic = ind ? t->ind_cmd[s] : 0;
+        if (en && ind_stage_on(ic)) {
+            /* Dolphin: the coordinate in 1/128 texels of the map (its size as the game gave it), wrapped
+             * (sw / tw), plus the matrix times the biased lookup (>> 3, then the matrix's scale), plus the
+             * previous stage's (fb); sampled with the unmoved coordinate's gradients */
+            char uv[64];
+            if ((order >> 12) & 1)
+                snprintf(uv, sizeof uv, "pq(%s.%s, v_q%s.%c)", uvn[tc >> 1], tc & 1 ? "zw" : "xy", tc < 4 ? "0123" : "4567", "xyzw"[tc & 3]);
+            else snprintf(uv, sizeof uv, "%s.%s", uvn[tc >> 1], tc & 1 ? "zw" : "xy");
+            uint32_t bt = bitsu(ic, 0, 2), fmt = bitsu(ic, 2, 2), bias = bitsu(ic, 4, 3), mid = bitsu(ic, 9, 4);
+            uint32_t sw2 = bitsu(ic, 13, 3), tw = bitsu(ic, 16, 3), fb = bitsu(ic, 20, 1);
+            uint32_t dims = t->ind_dims[map], dw = dims & 0xFFFF, dh = dims >> 16;
+            static const int mask[4] = {255, 31, 15, 7};
+            static const char *itn[4] = {"IT[0]", "IT[1]", "IT[2]", "IT[3]"};
+            static const char *wrapx[8] = {"", " & 32767", " & 16383", " & 8191", " & 4095", " & 2047", " & 0", ""};
+            int bv = fmt == 0 ? -128 : 1;
+            out(b, "{ vec2 uvb = %s; vec2 D = vec2(%u.0, %u.0) * 128.0; ivec2 fp = ivec2(trunc(uvb * D));", uv, dw ? dw : 1, dh ? dh : 1);
+            out(b, " ivec3 c3 = (%s & ivec3(%d)) + ivec3(%d, %d, %d);", bt < t->ind_n ? itn[bt] : "ivec3(0)", mask[fmt],
+                bias & 1 ? bv : 0, bias & 2 ? bv : 0, bias & 4 ? bv : 0);
+            if (mid >= 1 && mid <= 3) {
+                uint32_t m = mid - 1, A = t->ind_mtx[3 * m], B2 = t->ind_mtx[3 * m + 1], C = t->ind_mtx[3 * m + 2];
+                int ma = s11(A), mb = s11(A >> 11), mc = s11(B2), md = s11(B2 >> 11), me = s11(C), mf = s11(C >> 11);
+                int sh = (int)(bitsu(A, 22, 2) | (bitsu(B2, 22, 2) << 2) | (bitsu(C, 22, 2) << 4)) - 17;
+                out(b, " ivec2 tr = ivec2(%d * c3.x + %d * c3.y + %d * c3.z, %d * c3.x + %d * c3.y + %d * c3.z) >> 3;", ma, mc, me, mb, md, mf);
+                if (sh > 0) out(b, " tr <<= %d;", sh);
+                else if (sh < 0) out(b, " tr >>= %d;", -sh);
+            } else out(b, " ivec2 tr = ivec2(0);");
+            out(b, " TC = ivec2(fp.x%s, fp.y%s) + tr%s;", wrapx[sw2], wrapx[tw], fb ? " + TC" : "");
+            out(b, " tx = textureGrad(tex%u, vec2(TC) / D, dFdx(uvb), dFdy(uvb))%s; }\n", map, sw);
+        }
+        else if (en && !((order >> 12) & 1)) out(b, "tx = texture(tex%u, %s.%s)%s;", map, uvn[tc >> 1], tc & 1 ? "zw" : "xy", sw);
         else if (en) {
             char q[16];
             snprintf(q, sizeof q, "v_q%s.%c", tc < 4 ? "0123" : "4567", "xyzw"[tc & 3]);

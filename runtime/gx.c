@@ -822,6 +822,7 @@ static uint8_t material(TevState *t) {
     unsigned n = bits(genmode, 10, 4) + 1;
     memset(t, 0, sizeof *t);
     uint8_t maps = 0, uvs = 0;
+    bool ind_draw = false; /* a stage moves its coordinate by an indirect lookup (tev_gen.c draws it) */
     for (unsigned s = 0; s < n; s++) {
         uint32_t order = G.bp[0x28 + s / 2] >> (12 * (s & 1));
         uint32_t map = bits(order, 0, 3), tc = bits(order, 3, 3), en = bits(order, 6, 1), chan = bits(order, 7, 3);
@@ -834,10 +835,14 @@ static uint8_t material(TevState *t) {
         uint32_t proj = en && bits(tg, 1, 1) && !bits(tg, 4, 3); /* projected: the shader divides by q */
         t->stages[s][2] = map | (tc << 4) | (en << 7) | (chan << 8) | (proj << 12);
         t->stages[s][3] = kc | (ka << 8);
-        t->ind_cmd[s] = diag_state() ? G.bp[0x10 + s] : 0;
+        uint32_t ic = G.bp[0x10 + s];
+        if (ic & 0x1FFFFF) ind_draw = true;
+        t->ind_cmd[s] = ic;
     }
-    /* indirect stages: their maps and coordinates are read too (see TevState.ind_n) */
-    bool ind = diag_state();
+    /* indirect stages: their maps and coordinates are read too (see TevState.ind_n); recorded when a
+     * stage uses them (drawn) or for the diagnostics, else left 0 so they split no TEV state */
+    bool ind = ind_draw || diag_state();
+    if (!ind) memset(t->ind_cmd, 0, sizeof t->ind_cmd);
     t->ind_n = ind ? bits(genmode, 16, 3) : 0;
     t->ind_ref = ind ? G.bp[0x27] : 0;
     t->ind_ss[0] = ind ? G.bp[0x25] : 0;
@@ -849,6 +854,20 @@ static uint8_t material(TevState *t) {
     }
     for (unsigned map = 0; map < 8; map++)
         if (maps & (1u << map)) t->textures[map] = texture(map);
+    for (unsigned map = 0; ind_draw && map < 8; map++)
+        if (maps & (1u << map)) {
+            uint32_t img0 = G.bp[map < 4 ? 0x88 + map : 0xA8 + map - 4];
+            t->ind_dims[map] = (bits(img0, 0, 10) + 1) | ((bits(img0, 10, 10) + 1) << 16);
+            GxTexture *tx = t->textures[map] ? gx_texture_acquire(t->textures[map]) : NULL;
+            if (tx) {
+                if (!tx->no_hd) {
+                    static unsigned told;
+                    if (told++ < 16) rt_log("hd textures: %ux%u format %u kept as the game's (an indirect-textured effect reads it)", tx->width, tx->height, tx->fmt);
+                }
+                tx->no_hd = 1;
+                gx_texture_release(tx);
+            }
+        }
     uint32_t swap = 0;
     for (unsigned tbl = 0; tbl < 4; tbl++) {
         uint32_t rg = G.bp[0xF6 + 2 * tbl], ba = G.bp[0xF7 + 2 * tbl];
@@ -902,7 +921,7 @@ static uint64_t tev_key(const TevState *t) {
     h = hash_words(h, t->fog, sizeof t->fog);
     h = hash_words(h, t->fog_color, sizeof t->fog_color);
     h = hash_words(h, t->textures, sizeof t->textures);
-    if (diag_state()) h = hash_words(h, &t->ind_n, sizeof t->ind_n + sizeof t->ind_ref + sizeof t->ind_ss + sizeof t->ind_mtx + sizeof t->ind_cmd);
+    h = hash_words(h, &t->ind_n, sizeof t->ind_n + sizeof t->ind_ref + sizeof t->ind_ss + sizeof t->ind_mtx + sizeof t->ind_cmd + sizeof t->ind_dims); /* 0 unless used */
     return hash_words(h, &t->blend, sizeof t->blend);
 }
 

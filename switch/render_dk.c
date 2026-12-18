@@ -1352,7 +1352,7 @@ static void bind_slot(unsigned unit, uint64_t key) {
         gt->movie = t->movie;
         gt->key = key;
         if (R.hd_on && (!t->subst || t->subst >= GX_SUBST_CHARPACK)) {
-            int hd = hdtex_find(t->fmt, t->width, t->height, t->raw, t->raw_len);
+            int hd = (t->no_hd ? -1 : hdtex_find(t->fmt, t->width, t->height, t->raw, t->raw_len));
             if (hd >= 0 && hdtex_request(hd, key)) gt->hd = 1;
         }
         u64map_put(&R.textures, key, R.ntex++);

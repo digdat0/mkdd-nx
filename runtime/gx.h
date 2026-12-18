@@ -84,12 +84,13 @@ typedef struct {
     float fog_color[4];    /* [r, g, b, fsel | proj << 3] */
     uint64_t textures[8];  /* texture cache keys (0 = none) */
     int blend;
-    /* Indirect texturing (not drawn yet: recorded for the diagnostics, gx_dump_frame and the
-     * logs/mkdd.log "gx-diag" lines): ind_n = indirect stages (gen mode bits 16-18), ind_ref =
-     * BP 0x27 (map | coord << 3 per stage, 6 bits each), ind_ss = BP 0x25 / 0x26 (coordinate
-     * scales), ind_mtx = BP 0x06-0x0E (three 2x3 matrices, 3 registers each), ind_cmd = BP 0x10 +
-     * stage (each TEV stage's indirect command). */
-    uint32_t ind_n, ind_ref, ind_ss[2], ind_mtx[9], ind_cmd[16];
+    /* Indirect texturing (tev_gen.c; also in the diagnostics, gx_dump_frame and the logs/mkdd.log
+     * "gx-diag" lines): ind_n = indirect stages (gen mode bits 16-18), ind_ref = BP 0x27 (map |
+     * coord << 3 per stage, 6 bits each), ind_ss = BP 0x25 / 0x26 (coordinate scales), ind_mtx =
+     * BP 0x06-0x0E (three 2x3 matrices, 3 registers each), ind_cmd = BP 0x10 + stage (each TEV
+     * stage's indirect command), ind_dims = each map's size as the game gave it (width | height
+     * << 16; only with indirect texturing: offsets count in its texels, whatever an HD texture's size). */
+    uint32_t ind_n, ind_ref, ind_ss[2], ind_mtx[9], ind_cmd[16], ind_dims[8];
 } TevState;
 
 typedef struct {
@@ -168,6 +169,9 @@ typedef struct GxTexture {
     bool linear;
     uint16_t subst;        /* gx_subst_register id of a texture the front end draws its own way, or 0 */
     uint8_t movie;         /* plane of a decoded movie frame: 1 Y, 2 U, 3 V (gx_movie_planes), else 0 */
+    uint8_t no_hd;         /* read by an indirect-textured material: drawn as the game's, never an HD
+                            * replacement (an effect built from several textures, such as Rainbow Road's
+                            * road, comes apart when a pack replaces one of them) */
     volatile int refs;
 } GxTexture;
 
