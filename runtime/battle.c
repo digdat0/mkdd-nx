@@ -29,14 +29,16 @@ volatile int g_bt_kind = -1, g_bt_starts;
  * After Wi-Fi mode was entered a race with one player on one console is still this console's own:
  * single player battle mode stays on for those. Set by each setRace, read for the race. */
 static bool s_net;
-static bool battle_on(void) { return g_battle_cpus && !s_net; }
+/* An online session's battle: computers only as the host's lobby says (online_game.c sets the field's
+ * size), whatever this console's own settings; they must then do the same on every console (g_onl_seed). */
+static bool battle_on(void) { return g_onl_rules ? g_onl_cpus != 0 : g_battle_cpus && !s_net; }
 uint64_t i_FUN_8018c878(Ctx *c, uint8_t *M, ARGS) {
     UNUSED_ARGS;
     s_net = g_lan_play && ((int32_t)a3 != 1 || (int32_t)a4 > 1);
-    if (battle_on() && a1 == 4 && g_trick_comp && (int32_t)a2 < 8) { /* Trick Style with 2-4 players: a field of 8 too */
+    if (battle_on() && !g_onl_rules && a1 == 4 && g_trick_comp && (int32_t)a2 < 8) { /* Trick Style with 2-4 players: a field of 8 too */
         rt_log("battle cpus: trick battle, %d players, 8 karts", (int)(int32_t)a3);
         ctx_set_gpr(c, 5, 8);
-    } else if (battle_on() && a1 >= 4 && a1 <= 7 && (int32_t)a2 < 4) {
+    } else if (battle_on() && !g_onl_rules && a1 >= 4 && a1 <= 7 && (int32_t)a2 < 4) {
         rt_log("battle cpus: mode %u, %d players, 4 karts", (unsigned)a1, (int)(int32_t)a3);
         ctx_set_gpr(c, 5, 4);
     } else if (a1 == 1 && !s_net && (int32_t)a3 == 1 && ct_single_on()) { /* SINGLE COURSE: a Time Trial runs as a race against CPUs */
@@ -192,7 +194,7 @@ uint64_t i_loadCrsData__6CourseFb(Ctx *c, uint8_t *M, ARGS) {
         int n = battle_on() && battle && ld16(c, M, bol + 0x1a) == 0 ? route_load(pts, grp, ROUTE_POINTS, want, s_net_start, &s_nets) : 0;
         int have = (int)mld(c, M, bol + 0x3b, 1);
         if (g_bt_starts > 0 && have > g_bt_starts) have = g_bt_starts;
-        bool few = battle_on() && battle && karts > 4 && (have < 1 || starts_short(c, M, bol, karts, have));
+        bool few = (battle_on() || g_onl_rules) && battle && karts > 4 && (have < 1 || starts_short(c, M, bol, karts, have));
         if (few && have < 1) {
             rt_log("battle cpus: an arena with no start of its own, left as it is");
             few = false;
@@ -229,7 +231,8 @@ uint64_t i_loadCrsData__6CourseFb(Ctx *c, uint8_t *M, ARGS) {
         }
     }
     ctx_call_orig(c, g_native_addr[NAT_loadCrsData__6CourseFb]);
-    if (g_padplay) padrec_course(ram_ptr(crs) ? ld32(c, M, crs + 4) : 0); /* tests: the route driver's CL points */
+    /* (every course: Bullet Bill in items.c steers by these points too) */
+    padrec_course(ram_ptr(crs) ? ld32(c, M, crs + 4) : 0); /* tests: the route driver's CL points */
     coins_course(c, M, ram_ptr(bol + BOL_HEAD) ? bol : 0, bol_hash, mode);
     return 0;
 }
@@ -746,7 +749,7 @@ int battle_bomb_hits(int kart) { return kart >= 0 && kart < 8 ? s_bomb_hits[kart
 uint64_t i_changeText__9SceneMenuFv(Ctx *c, uint8_t *M, ARGS) {
     UNUSED_ARGS;
     uint32_t at = (uint32_t)ctx_gpr(c, 13) - 0x7974, keep = ld16(c, M, at);
-    bool one = battle_on() && ram_ptr((uint32_t)a0) && ld32(c, M, (uint32_t)a0 + 0x20fc) == 0;
+    bool one = battle_on() && !g_onl_rules && ram_ptr((uint32_t)a0) && ld32(c, M, (uint32_t)a0 + 0x20fc) == 0;
     if (one) mst(c, M, at, 2, g_bomb_hits);
     ctx_call_orig(c, g_native_addr[NAT_changeText__9SceneMenuFv]);
     if (one) mst(c, M, at, 2, keep);
@@ -761,12 +764,16 @@ uint64_t i_setVSMGRank__6Goal2DFv(Ctx *c, uint8_t *M, ARGS) {
     UNUSED_ARGS;
     ctx_call_orig(c, g_native_addr[NAT_setVSMGRank__6Goal2DFv]);
     uint32_t rm = ld32(c, M, (uint32_t)ctx_gpr(c, 13) - 0x5c38), ri = ram_ptr(rm) ? ld32(c, M, rm + 0x38) : 0;
-    if (!battle_on() || g_trick_comp || !ram_ptr(ri) || ld16(c, M, ri + 0x22) != 1) return 0; /* a trick battle: its own results */
-    uint32_t k = ld32(c, M, STATUS2KART), chk = k < 8 ? ld32(c, M, rm + 0x48 + 4 * k) : 0;
-    uint32_t place = ram_ptr(chk) ? ld32(c, M, chk + 0x88) : 0;
-    if (place >= 1 && place <= 8) {
-        mst(c, M, RESULT_RANK + 4 * k, 4, place - 1);
-        rt_log("result: player kart %u placed %u", k, place);
+    /* (online with computer karts: each of this console's screens, its place may be beyond the players too) */
+    uint32_t screens = ram_ptr(ri) ? ld16(c, M, ri + 0x22) : 0;
+    if (!battle_on() || g_trick_comp || screens < 1 || screens > 4 || (screens != 1 && !g_onl_rules)) return 0; /* a trick battle: its own results */
+    for (uint32_t s = 0; s < screens; s++) {
+        uint32_t k = ld32(c, M, STATUS2KART + 4 * s), chk = k < 8 ? ld32(c, M, rm + 0x48 + 4 * k) : 0;
+        uint32_t place = ram_ptr(chk) ? ld32(c, M, chk + 0x88) : 0;
+        if (place >= 1 && place <= 8) {
+            mst(c, M, RESULT_RANK + 4 * k, 4, place - 1);
+            rt_log("result: player kart %u placed %u", k, place);
+        }
     }
     return 0;
 }
@@ -1064,7 +1071,10 @@ static void bai_reset(void) {
     for (int i = 0; i < BAI_BOXES; i++) s_box_gone[i] = 0;
     if (!(s_bai_rnd & 0xffff)) s_bai_rnd ^= plat_now_ns() | 1;
     s_bai_rnd ^= plat_now_ns() << 1;
+    if (g_onl_rules) s_bai_rnd = g_onl_seed * 0x9e3779b97f4a7c15ull; /* (online: the same choices on every console) */
     if (!s_bai_rnd) s_bai_rnd = 1;
+    trick_cpu_seed(g_onl_rules ? g_onl_seed : 0);
+    if (g_onl_rules) for (int k = 0; k < 8; k++) s_focus[k] = 0.6f + 0.3f * bai_rand(); /* (drawn above from the old state) */
 }
 /* the pause's RETRY (lanpause.c): the battle again without a course load; the computers' state from the last one
  * was kept (their goals, stuck counts, a trick battle's start on the loop) */
@@ -1714,6 +1724,11 @@ uint64_t i_mode_init__9SceneMenuFv(Ctx *c, uint8_t *M, ARGS) {
         /* the page starts undecided (a trick battle or a custom race before: quit, or B from the character page),
          * the cursor on the row played */
         s_tr.decided = false;
+        if (g_onl_loading) { /* online: the autopilot's moves are counted from Grand Prix, whatever this console played last */
+            s_tr.picked = false, g_ct_row = 0;
+            trick_comp_set(c, M, false);
+            mst(c, M, m + SM_MODE, 4, 0);
+        }
         int ct_row = g_cp.kind == 2 ? XR_CUP : XR_SINGLE;
         if (g_trick_comp && s_tr.on) s_tr.picked = true, s_tr.row = XR_TRICK;
         else if (g_ct_row && s_tr.on && s_tr.nx > ct_row) s_tr.picked = true, s_tr.row = ct_row;

@@ -28,6 +28,8 @@ Note: This is an AI assisted project.
 - Single player battles against three CPUs on the game's 6 arenas and MKDD Plus's 24. See [Battle mode](#battle-mode).
 - Versus with CPUs: 2 to 4 player Versus races filled with computer karts, up to 8. See [Versus with CPUs](#versus-with-cpus).
 - LAN play over Wi-Fi between Switches and PCs, no adapters. See [LAN play](#lan-play).
+- [Online party](https://github.com/digdat0/mkdd-nx/wiki/Online-Party): our own multiplayer mode. One console hosts a lobby and the others join over the same network, Switches and PCs together: Race, Trick Style or Battle, up to 8 karts with split screen, computer karts to fill the field.
+- [Custom items](https://github.com/digdat0/mkdd-nx/wiki/Custom-Items): 27 new items in the roulette (Black Shell, Rainbow Mushroom, Mega, POW, Bullet Bill, Penguin Suit and more), chosen under Mods > Items. Made on your machine from the authors' mods, none included.
 - Jump button with three jump heights
 - Rear-view look action in all race views
    Race HUD styles: Classic, Modern and Dashboard (speed dial and rear-view mirror), MPH or KMH, every piece can be hidden.

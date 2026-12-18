@@ -1306,7 +1306,7 @@ static float text_draw(Ctx *c, uint8_t *M, const char *s, float x, float cy, flo
 #define SCORE_SIZE 0.6f /* the letters' cell height: a star's times this */
 static bool bomb_score_hide(Ctx *c, uint8_t *M, uint32_t self, uint32_t zone, uint8_t shown[12]) {
     uint32_t need = g_bomb_hits, rm = ld32(c, M, (uint32_t)ctx_gpr(c, 13) - 0x5c38), ri = IS_RAM(rm) ? ld32(c, M, rm + 0x38) : 0;
-    if (zone != 1 || need <= 4 || need > 20 || !IS_RAM(self) || !IS_RAM(ri) || ld16(c, M, ri + 0x22) != 1 || ld32(c, M, 0x803B1464u) != 6 ||
+    if (zone != 1 || g_onl_rules || need <= 4 || need > 20 || !IS_RAM(self) || !IS_RAM(ri) || ld16(c, M, ri + 0x22) != 1 || ld32(c, M, 0x803B1464u) != 6 ||
         !mld(c, M, self + 0x4ec1, 1) || view_kart(c, M, 0) < 0)
         return false;
     for (uint32_t k = 0; k < 12; k++) {

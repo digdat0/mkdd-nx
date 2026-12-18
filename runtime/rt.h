@@ -180,7 +180,16 @@ void pad_set(int port, const PadStatus *s);
 void pad_get_all(PadStatus out[4]);
 /* padrec.c: MKDD_PADREC / MKDD_PADPLAY test recording and replay of player 1, per PADRead */
 void padrec_frame(PadStatus *p0, uint32_t scene, bool race, uint32_t r13);
+/* online_game.c: online play (online.h). Once a PADRead: the race's ports are rewritten from the network. The front ends publish their real
+ * controllers' jump / trick bits in g_jump_phys / g_trick_phys and merge g_onl_* over the ports' (g_jump_held / g_trick_pad) while a race is online. */
+void online_pad_frame(PadStatus p[4], uint32_t phase, uint32_t r13);
+bool online_rider(uint32_t pad, uint32_t *extra, uint16_t *buttons); /* ... a rider pad of an online race: its jump / trick bits (extra) and buttons */
+extern volatile uint32_t g_onl_jump_mask, g_onl_jump, g_onl_trick_mask, g_onl_trick, g_jump_phys, g_trick_phys;
+extern volatile bool g_onl_race;
+extern volatile uint32_t g_onl_conn; /* ports an online session plays as connected controllers (the SI probe says so) */
 void padrec_close(void);
+extern volatile bool g_route_bot; /* online test: the route driver is wanted without a replay (padrec_bot) */
+bool padrec_bot(PadStatus *p, uint32_t r13, int kart, uint32_t frame, bool finish); /* port p: kart follows the course route and presses the item button now and then */
 void padrec_course(uint32_t bol); /* a course loaded (Course::loadCrsData): its CL points for the route driver */
 void battle_restart(void); /* battle.c: the pause's RETRY, the computers' state from the start */
 void battle_menu_new(void); /* SceneMenu constructed: the mode page's row-4 state from an earlier menu is stale */
@@ -205,6 +214,7 @@ typedef bool (*ModProgress)(void *ud, uint64_t done, uint64_t total); /* false: 
 /* Which of MODS (n = MODS[n - 1]) the patch or image at path makes, against the open disc image
  * (no overlay yet); 0 with a message when none or it can't be read. */
 unsigned mod_identify(const char *path, char *err, size_t errlen);
+const char *mod_dol_listed(const char *disc_sha); /* a patched disc's main.dol SHA-1 as MODS lists it */
 /* Install it to out_dir (written as out_dir.tmp, renamed when complete); returns its MODS number,
  * 0 with a message on failure (nothing left behind). */
 unsigned mod_install(const char *path, const char *out_dir, ModProgress cb, void *ud, char *err, size_t errlen);
@@ -292,6 +302,7 @@ void memcard_set_path(const char *path);
 bool memcard_call(Ctx *c, const char *name, int32_t *result);
 /* ---- eth.c: the Broadband Adapter (LAN play), on while g_lan_on ---- */
 extern volatile uint32_t g_lan_on;
+extern volatile uint32_t g_eth_probe; /* LAN mode off, but the link question is to be answered (the title menu, online_game.c) */
 /* Where the frames go: UDP port g_lan_port (0: ETH_PORT), to the other consoles found by broadcast,
  * and to g_lan_peer ("a.b.c.d" or "a.b.c.d:port", "" none) too, for networks that drop broadcasts.
  * Set before the game boots. */
@@ -303,6 +314,15 @@ extern char g_dol_sha1[41];
  * laps, any kart) must be the game's own on all of them, or the races drift apart and the game
  * stops with "Data could not be properly transferred". */
 extern volatile uint32_t g_lan_play;
+/* Online play (online_game.c): while a session is on (lobby, loading, race) the gameplay settings are the host's lobby rules and the game's own
+ * otherwise, as in LAN play: g_onl_rules 1, with the rules' laps (0: the course's), tricks (0 off, 1 on, 2 with wipeouts) and hop jump (0-3). */
+extern volatile uint32_t g_onl_rules, g_onl_laps, g_onl_tricks, g_onl_jump_pow;
+extern volatile uint32_t g_onl_ex; /* the session's coins, drafting and cheats (online_ui.h ONL_EX_*) */
+extern volatile int g_onl_arena;    /* an online Trick Style battle is being started or played: its trick track (0 .. TRICK_TRACKS - 1), else -1 */
+extern volatile bool g_onl_loading; /* an online session is taking the game through its menus to the race */
+void trick_cpu_seed(uint32_t seed); /* trick.c */
+extern volatile uint32_t g_onl_cpus, g_onl_seed; /* the session's computer karts: the host's lobby filled the field; the race's seed (their routes, tricks, choices) */
+extern volatile int g_onl_battle, g_onl_btype; /* an online battle being started or played: its arena (online_ui.h ONL_ARENA_ID), else -1; its type */
 void eth_exit(void); /* at exit, after plat_pause_threads */
 /* The Wi-Fi link, for the - menu and the FPS counter (any thread). up: the tunnel is open (Wi-Fi
  * mode was entered); consoles: the others known, silent: those that don't answer pings (an older

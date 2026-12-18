@@ -37,7 +37,7 @@ DKDEBUG=OFF
 # devkitPro's msys make misses header changes (its depend files name E:/... paths): drop every object older
 # than a project header its .d lists, so a struct change (trick.h) can't leave a reader on the old layout.
 ROOT="$(cygpath -m "$PWD" 2>/dev/null || pwd)"
-for h in runtime/*.h switch/*.h; do
+for h in runtime/*.h switch/*.h switch/*.inc; do
     find "$BUILD/CMakeFiles" -name '*.o' ! -newer "$h" 2>/dev/null | while read -r o; do
         if [ -f "$o.d" ] && grep -qF "$ROOT/$h" "$o.d"; then rm -f "$o"; echo "stale (header $h): $o"; fi
     done

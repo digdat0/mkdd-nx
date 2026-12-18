@@ -53,7 +53,7 @@ typedef int Sock;
 #include "rt.h"
 #include "table.h"
 
-volatile uint32_t g_lan_on, g_lan_play;
+volatile uint32_t g_lan_on, g_lan_play, g_eth_probe;
 uint32_t g_lan_port;
 char g_lan_peer[64];
 
@@ -600,7 +600,7 @@ static void tunnel_start(void) {
 }
 
 bool eth_call(Ctx *c, const char *name, uint32_t *result) {
-    if (!g_lan_on) return false;
+    if (!g_lan_on && !(g_eth_probe && !strcmp(name, "ETHGetLinkStateAsync"))) return false;
     uint32_t a[3] = {(uint32_t)ctx_gpr(c, 3), (uint32_t)ctx_gpr(c, 4), (uint32_t)ctx_gpr(c, 5)};
     *result = 0;
     if (!strcmp(name, "EXIGetID")) { /* (chan, dev, u32 *id) -> 1 when a device answered */
@@ -654,8 +654,10 @@ bool eth_call(Ctx *c, const char *name, uint32_t *result) {
         } else {
             const uint8_t *f = c->ram + ram_off(a[0]);
             /* the game calls ETHInit at start-up when it finds the adapter, but sends only in LAN mode */
-            if (!g_lan_play) rt_log("eth: LAN play: the port's gameplay settings (cheats, laps, any kart) are the game's own until the app restarts");
-            g_lan_play = 1;
+            if (!g_onl_rules) { /* (not during an online session: the rules are its host's, online_game.c) */
+                if (!g_lan_play) rt_log("eth: LAN play: the port's gameplay settings (cheats, laps, any kart) are the game's own until the app restarts or an online session");
+                g_lan_play = 1;
+            }
             tunnel_start(); /* once */
             if (s_logged_out < LOG_FRAMES) s_logged_out++, log_frame("out", f, len);
             if (!dhcp_reply(f, len)) tunnel_send(f, len);

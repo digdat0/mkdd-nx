@@ -27,5 +27,7 @@ void coins_restart(void);
 int coins_held(int kart);
 /* J3DDrawBuffer::drawHead (native.c), after drawing buf: the coins, after the race's opaque item list */
 void coins_draw(Ctx *c, uint8_t *M, uint32_t buf);
+/* the surface attribute under a point (0xff: none): 17 water, 0/3/12/19 off-road */
+uint32_t coins_surface(Ctx *c, uint8_t *M, const float *p);
 /* the layout built for this race (NULL until then) and its size */
 const Coin *coins_layout(int *n);

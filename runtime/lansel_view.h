@@ -35,6 +35,7 @@ extern int g_lansel; /* machine.c: the selection built into main.dol (1: v1.0, 2
 extern const char *const LSV_CHAR_NAMES[LSV_CHARS], *const LSV_KART_NAMES[LSV_KARTS];
 int lsv_choices(const LsvPlayer *p, bool free_karts, int *out); /* what the current stage offers, in the order left / right walks */
 int lsv_cols(int n); /* the choices' grid on a one-player console: how many a row */
+void lsv_load_pictures(void); /* fills g_lsv.icon_char / icon_kart from the game's resources */
 const uint8_t *lsv_picture(uint32_t at, size_t *avail); /* an icon_* address -> its bytes */
 void lansel_view_frame(void); /* once a frame, from PADRead (hle.c) */
 #endif

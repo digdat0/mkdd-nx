@@ -1,0 +1,218 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>MKDD-NX Mod Picker</title>
+<style>
+:root{--bg:#f4f5f7;--card:#fff;--fg:#1c1c1c;--mut:#666;--line:#d8dbe0;--sel:#2f7de1;--selbg:#e6f0fd;--warn:#c0392b;--pic:#e9ebef}
+@media (prefers-color-scheme:dark){:root{--bg:#15171a;--card:#1f2226;--fg:#e8e8e8;--mut:#999;--line:#33373d;--sel:#4b94f0;--selbg:#1c2a3d;--warn:#ff7b6b;--pic:#181a1d}}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font:14px system-ui,sans-serif;margin:0}
+header{position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:1px solid var(--line);padding:10px 190px 10px 16px;display:flex;flex-direction:column;gap:8px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+input,select,button{font:inherit;padding:5px 8px;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:6px}
+button{cursor:pointer}button:hover{border-color:var(--sel)}
+button.primary{background:var(--sel);color:#fff;border-color:var(--sel);font-weight:600}
+button:disabled{opacity:.5;cursor:default}
+.tabs{display:flex;gap:4px}
+.tabs button{font-size:15px;font-weight:600;padding:6px 16px;border-radius:8px 8px 0 0;border-bottom:none}
+.tabs button.on{background:var(--sel);color:#fff;border-color:var(--sel)}
+.tabs button small{font-weight:400;opacity:.8;margin-left:4px}
+#dest{flex:1;min-width:300px}
+#count{font-weight:600}.mut{color:var(--mut)}.warn{color:var(--warn)}
+#msg{white-space:pre-wrap}
+#limit{position:absolute;top:10px;right:16px;font-size:22px;font-weight:700;padding:2px 12px;border-radius:8px;border:2px solid var(--line);white-space:nowrap}
+#limit small{font-size:12px;font-weight:400;color:var(--mut);margin-left:4px}
+#limit.over{color:var(--warn);border-color:var(--warn)}
+main{display:grid;gap:10px;padding:12px 16px}
+main.chars{grid-template-columns:repeat(auto-fill,minmax(170px,1fr))}
+main.karts{grid-template-columns:repeat(8,1fr)}
+main.tracks{grid-template-columns:repeat(4,1fr);gap:14px}
+.card{position:relative;background:var(--card);border:2px solid var(--line);border-radius:10px;padding:6px;cursor:pointer;user-select:none;min-width:0}
+.card.on{border-color:var(--sel);background:var(--selbg)}
+.card img.pic{width:100%;aspect-ratio:1;object-fit:contain;display:block}
+main.tracks .card img.pic{aspect-ratio:640/440;border-radius:6px;background:var(--pic)}
+.card img.inset{position:absolute;top:8px;left:8px;width:40px;height:40px;image-rendering:pixelated;border-radius:4px}
+main.tracks .card img.inset{top:auto;bottom:62px;left:12px;width:26%;height:auto;image-rendering:auto;border:2px solid #fff8;box-shadow:0 1px 4px #0008}
+.card .tick{position:absolute;top:8px;right:8px;width:24px;height:24px;border-radius:50%;border:2px solid var(--line);background:var(--card);display:grid;place-items:center;font-weight:700;color:#fff}
+main.tracks .card .tick{top:12px;right:12px;width:28px;height:28px}
+.card.on .tick{background:var(--sel);border-color:var(--sel)}
+.card.on .tick::after{content:"✓"}
+.name{font-weight:600;margin-top:4px;line-height:1.2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+main.tracks .name{font-size:16px;margin-top:6px}
+.meta{font-size:12px;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tag{display:inline-block;font-size:11px;padding:0 5px;border-radius:4px;border:1px solid var(--line);margin-right:4px}
+.card.have{outline:2px dashed var(--mut);outline-offset:-6px}
+#big{position:fixed;inset:0;background:#000a;display:none;place-items:center;z-index:5}
+#big.show{display:grid}
+#big div{background:var(--card);padding:16px;border-radius:12px;text-align:center;max-width:94vw}
+#bigimg{max-width:min(90vw,1100px);max-height:80vh;width:min(70vh,500px)}
+#big.wide #bigimg{width:auto;height:min(80vh,760px)}
+#bigshot{display:none;max-height:30vh;margin-top:8px}
+</style></head><body>
+<header>
+ <div class="tabs" id="tabs"></div>
+ <div class="row">
+  <input id="q" placeholder="search name, base, author, folder" size="30" autofocus>
+  <select id="src"><option value="">Wii + GC</option><option value="wii">Wii</option><option value="gc">GC</option></select>
+  <select id="base"></select>
+  <select id="show"><option value="">All</option><option value="sel">Selected only</option><option value="unsel">Not selected</option><option value="have">Already in destination</option></select>
+  <button id="all">Select shown</button><button id="none">Unselect shown</button><button id="clear">Clear tab</button>
+  <span class="mut" id="shown"></span>
+ </div>
+ <div class="row">
+  <label for="dest">Copy to</label><input id="dest" spellcheck="false">
+  <span id="count"></span>
+  <button class="primary" id="go">Copy selected</button>
+ </div>
+ <div id="msg" class="mut">Click to select. Right-click for a bigger picture. Dashed outline = already in the destination.</div>
+ <span id="limit" title="Selected / the most the game supports"></span>
+</header>
+<main id="grid"></main>
+<div id="big"><div><img id="bigimg"><br><img id="bigshot"><div id="bigtxt"></div></div></div>
+<script>
+const $ = id => document.getElementById(id);
+const TABS = {chars: {label: 'Characters', base: 'Any base character'}, karts: {label: 'Karts', base: 'Any kart slot'}, tracks: {label: 'Tracks', base: 'Any replaced track'}};
+let items = [], kinds = {}, state = {}, sel = new Set(), have = {}, cards = new Map(), built = {}, tab = 'chars', saveT;
+const enc = s => s.split('/').map(encodeURIComponent).join('/');
+const ofTab = k => items.filter(c => c.kind === k);
+
+function save() {
+  clearTimeout(saveT);
+  saveT = setTimeout(() => { state.sel = [...sel]; state.tab = tab; fetch('/api/state', {method: 'POST', body: JSON.stringify(state)}); }, 300);
+}
+
+async function loadDest(k = tab) {
+  const r = await (await fetch('/api/dest', {headers: {'X-Dest': encodeURIComponent(state['dest_' + k] || '')}})).json();
+  have[k] = new Set(r.folders);
+  for (const c of ofTab(k)) cards.get(c.id)?.classList.toggle('have', have[k].has(c.copy));
+  if (k === tab) count();
+  tabLabels();
+}
+
+function tabLabels() {
+  for (const k in TABS) {
+    const n = ofTab(k).filter(c => sel.has(c.id)).length;
+    $('tab_' + k).innerHTML = `${TABS[k].label}<small>${n ? n + ' / ' : ''}${ofTab(k).length}</small>`;
+  }
+}
+
+function count() {
+  const mine = ofTab(tab), h = have[tab] || new Set(), lim = kinds[tab].limit;
+  const n = mine.filter(c => sel.has(c.id)).length;
+  const already = mine.filter(c => h.has(c.copy)).length;
+  const total = already + mine.filter(c => sel.has(c.id) && !h.has(c.copy)).length;
+  $('count').innerHTML = `${n} selected` + (h.size ? ` <span class="mut">(${already} already there, ${total} after copy)</span>` : '') +
+    (lim && total > lim ? ` <span class="warn">— over the ${lim} limit</span>` : '');
+  $('go').disabled = !n;
+  $('limit').innerHTML = lim ? `${n} / ${lim}<small>selected</small>` : `${n}<small>selected · no limit</small>`;
+  $('limit').classList.toggle('over', !!lim && n > lim);
+  tabLabels();
+}
+
+function build(k) {
+  const grid = $('grid');
+  for (const c of ofTab(k)) {
+    const d = document.createElement('div');
+    d.className = 'card';
+    d.dataset.kind = k;
+    d.title = `${c.name}\n${k === 'tracks' ? 'replaces' : k === 'karts' ? 'kart of' : 'base'}: ${c.base}\nauthor: ${c.author}\nfolder: ${c.copy}`;
+    d.innerHTML = `<img class="pic" loading="lazy" src="/thumb/${enc(c.thumb)}?v=${c.v}">` +
+      (c.inset ? `<img class="inset" loading="lazy" src="/thumb/${enc(c.inset)}?v=${c.v}">` : '') +
+      `<div class="tick"></div><div class="name"></div><div class="meta"></div>`;
+    d.querySelector('.name').textContent = c.name;
+    const meta = d.querySelector('.meta');
+    if (c.src) meta.innerHTML = `<span class="tag">${c.src.toUpperCase()}</span>`;
+    meta.append((k === 'tracks' && c.base ? 'replaces ' : '') + c.base + (c.author ? ' · ' + c.author : ''));
+    d.onclick = () => { sel.has(c.id) ? sel.delete(c.id) : sel.add(c.id); d.classList.toggle('on', sel.has(c.id)); count(); save(); if ($('show').value) filter(); };
+    d.oncontextmenu = e => {
+      e.preventDefault();
+      $('bigimg').src = d.querySelector('.pic').src;
+      $('big').classList.toggle('wide', k === 'tracks');
+      $('bigshot').style.display = c.inset && k === 'tracks' ? 'inline' : 'none';
+      if (c.inset) $('bigshot').src = '/thumb/' + enc(c.inset) + '?v=' + c.v;
+      $('bigtxt').textContent = [c.name, c.base && (k === 'tracks' ? 'replaces ' + c.base : c.base), c.author].filter(Boolean).join(' — ');
+      $('big').classList.add('show');
+    };
+    d.classList.toggle('on', sel.has(c.id));
+    if (have[k]) d.classList.toggle('have', have[k].has(c.copy));
+    cards.set(c.id, d);
+    grid.append(d);
+  }
+  built[k] = true;
+}
+
+function visible() {
+  const q = $('q').value.toLowerCase().trim(), src = $('src').value, base = $('base').value, show = $('show').value, h = have[tab] || new Set();
+  return ofTab(tab).filter(c =>
+    (!src || c.src === src) && (!base || c.base === base) &&
+    (!show || (show === 'sel' ? sel.has(c.id) : show === 'unsel' ? !sel.has(c.id) : h.has(c.copy))) &&
+    (!q || (c.name + ' ' + c.base + ' ' + c.author + ' ' + c.copy).toLowerCase().includes(q)));
+}
+
+function filter() {
+  const v = new Set(visible().map(c => c.id));
+  for (const [id, d] of cards) d.style.display = d.dataset.kind === tab && v.has(id) ? '' : 'none';
+  $('shown').textContent = `${v.size} of ${ofTab(tab).length} shown`;
+}
+
+function setShown(on) {
+  for (const c of visible()) { on ? sel.add(c.id) : sel.delete(c.id); cards.get(c.id).classList.toggle('on', on); }
+  count(); save(); filter();
+}
+
+function show(k) {
+  tab = k;
+  for (const t in TABS) $('tab_' + t).classList.toggle('on', t === k);
+  $('grid').className = k;
+  if (!built[k]) build(k);
+  $('q').value = ''; $('show').value = ''; $('src').value = '';
+  $('src').style.display = k === 'tracks' ? 'none' : '';
+  const b = $('base');
+  b.length = 0;
+  b.add(new Option(TABS[k].base, ''));
+  for (const x of [...new Set(ofTab(k).map(c => c.base))].sort()) if (x) b.add(new Option(x, x));
+  $('dest').value = state['dest_' + k] || '';
+  $('msg').className = 'mut';
+  $('msg').textContent = 'Click to select. Right-click for a bigger picture. Dashed outline = already in the destination.';
+  filter(); count(); save();
+  if (!have[k]) loadDest(k);
+  window.scrollTo(0, 0);
+}
+
+async function copy() {
+  const ids = ofTab(tab).filter(c => sel.has(c.id)).map(c => c.id), dest = $('dest').value.trim(), h = have[tab] || new Set();
+  const clash = ofTab(tab).filter(c => sel.has(c.id) && h.has(c.copy)).length;
+  if (!confirm(`Copy ${ids.length} ${TABS[tab].label.toLowerCase()} folders to\n${dest}?` + (clash ? `\n\n${clash} are already there and will be replaced.` : ''))) return;
+  $('go').disabled = true; $('msg').className = 'mut'; $('msg').textContent = `Copying ${ids.length} folders...`;
+  const r = await (await fetch('/api/copy', {method: 'POST', body: JSON.stringify({dest, ids})})).json();
+  $('msg').className = r.ok ? '' : 'warn';
+  $('msg').textContent = r.error || `Copied ${r.copied} folders to ${r.dest}.` + (r.errors.length ? `\n${r.errors.length} failed:\n` + r.errors.join('\n') : '');
+  $('go').disabled = false;
+  loadDest();
+}
+
+(async () => {
+  const r = await (await fetch('/api/list')).json();
+  items = r.items; kinds = r.kinds; state = r.state;
+  const ids = new Set(items.map(c => c.id));
+  sel = new Set((state.sel || []).filter(id => ids.has(id)));
+  for (const k in TABS) {
+    const b = document.createElement('button');
+    b.id = 'tab_' + k; b.onclick = () => show(k);
+    $('tabs').append(b);
+  }
+  $('q').oninput = $('src').onchange = $('base').onchange = $('show').onchange = filter;
+  $('all').onclick = () => setShown(true);
+  $('none').onclick = () => setShown(false);
+  $('clear').onclick = () => {
+    const mine = ofTab(tab).filter(c => sel.has(c.id));
+    if (mine.length && confirm(`Unselect all ${mine.length} ${TABS[tab].label.toLowerCase()}?`)) {
+      for (const c of mine) { sel.delete(c.id); cards.get(c.id).classList.remove('on'); }
+      count(); save(); filter();
+    }
+  };
+  $('dest').onchange = () => { state['dest_' + tab] = $('dest').value.trim(); save(); loadDest(); };
+  $('go').onclick = copy;
+  $('big').onclick = () => $('big').classList.remove('show');
+  show(TABS[state.tab] ? state.tab : 'chars');
+})();
+</script>
+</body></html>

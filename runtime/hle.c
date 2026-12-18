@@ -13,6 +13,7 @@
 #include "lansel_view.h"
 #include "gx.h"
 #include "rt.h"
+#include "items.h"
 #include "native.h"
 #include "table.h"
 #include "charpack.h"
@@ -332,8 +333,10 @@ static bool jump(Ctx *c, uint32_t addr) {
     bool held = false;
     for (int r = 0; r < 2 && ctrl && IS_RAM(ctrl); r++) {
         uint32_t pad = (uint32_t)mld(c, M, ctrl + 0x20 + 4 * r + 8 * kart, 4);
-        uint32_t port = pad && IS_RAM(pad) ? (uint32_t)mld(c, M, pad + 0xac, 4) : 4;
-        if (port < 4 && (g_jump_held >> port & 1)) held = true;
+        uint32_t port = pad && IS_RAM(pad) ? (uint32_t)mld(c, M, pad + 0xac, 4) : 4, extra;
+        uint16_t buttons;
+        if (online_rider(pad, &extra, &buttons)) held |= extra & 1;
+        else if (port < 4 && (g_jump_held >> port & 1)) held = true;
     }
     if (held && !was[kart] && mld(c, M, body + 0x5a4, 4)) {
         uint32_t bits = (uint32_t)mld(c, M, body + 0x264, 4);
@@ -736,7 +739,9 @@ bool rt_hle(Ctx *c, uint32_t addr) {
         PadStatus p[4];
         pad_get_all(p);
         padrec_frame(&p[0], (uint32_t)m_read_be(W_SCENE, 4), g_race_phase != 0, (uint32_t)ctx_gpr(c, 13)); /* tests: MKDD_PADREC / MKDD_PADPLAY */
+        online_pad_frame(p, g_race_phase, (uint32_t)ctx_gpr(c, 13)); /* online play: an online race's ports (online_game.c) */
         lansel_view_frame(); /* the LAN MODE selection's page (lansel_view.c) */
+        items_pad(c, c->ram, p); /* a player in a Bullet Bill (items.c) */
         trick_guide_pad(c, c->ram, p);
         trick_pick_pad(c, c->ram, p); /* the trick track picker over the stage page, a cup on to its next round (trick.c) */
         ct_pick_pad(c, c->ram, p); /* CUSTOM's pages: single course or cup, the courses, the cups (ctpick.c) */
@@ -771,7 +776,7 @@ bool rt_hle(Ctx *c, uint32_t addr) {
         /* SI_GC_CONTROLLER for connected ports, SI_ERROR_NO_RESPONSE otherwise. */
         PadStatus p[4];
         pad_get_all(p);
-        ctx_set_gpr(c, 3, p[ctx_gpr(c, 3) & 3].connected ? 0x09000000u : 0x08u);
+        ctx_set_gpr(c, 3, p[ctx_gpr(c, 3) & 3].connected || (g_onl_conn >> (ctx_gpr(c, 3) & 3) & 1) ? 0x09000000u : 0x08u); /* online play: its ports too */
         break;
     }
 

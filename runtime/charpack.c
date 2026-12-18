@@ -263,30 +263,149 @@ static void default_name(Variant *v) {
     snprintf(v->name, sizeof v->name, "%s %u", BASE_NAMES[v->base], same);
 }
 
+/* ---- the scan cache: boot read every character folder's files again each time (255 folders, about 4 s on the SD
+ * card). A folder's result is kept in <mods>/.scan_cache, keyed by the folder, and used while the time stamps of the
+ * folder itself (they change when something is added or removed inside), of character.ini and of driver.bmd are the
+ * same. Only the entries of the last scan are written back, so folders that are gone drop out. ---- */
+typedef struct { char *key, *val; bool used; } CEnt;
+static CEnt *s_ce;
+static unsigned s_nce, s_cce;
+static bool s_cdirty;
+static char s_cpath[300];
+
+static void cache_add(const char *key, const char *val, bool used) {
+    if (s_nce == s_cce) {
+        CEnt *n = realloc(s_ce, (s_cce = s_cce ? s_cce * 2 : 256) * sizeof *n);
+        if (!n) return;
+        s_ce = n;
+    }
+    s_ce[s_nce++] = (CEnt){strdup(key), strdup(val), used};
+}
+static void cache_put(const char *key, const char *val) {
+    for (unsigned i = 0; i < s_nce; i++)
+        if (!strcmp(s_ce[i].key, key)) {
+            if (strcmp(s_ce[i].val, val)) free(s_ce[i].val), s_ce[i].val = strdup(val), s_cdirty = true;
+            s_ce[i].used = true;
+            return;
+        }
+    cache_add(key, val, true);
+    s_cdirty = true;
+}
+/* the value kept for key (marked as in use), or NULL */
+static const char *cache_get(const char *key) {
+    for (unsigned i = 0; i < s_nce; i++)
+        if (!strcmp(s_ce[i].key, key)) return s_ce[i].used = true, s_ce[i].val;
+    return NULL;
+}
+static void cache_open(const char *chars_dir) {
+    for (unsigned i = 0; i < s_nce; i++) free(s_ce[i].key), free(s_ce[i].val);
+    s_nce = 0, s_cdirty = false;
+    snprintf(s_cpath, sizeof s_cpath, "%s", chars_dir);
+    char *sl = strrchr(s_cpath, '/');
+    if (!sl) { s_cpath[0] = 0; return; }
+    snprintf(sl, sizeof s_cpath - (size_t)(sl - s_cpath), "/.scan_cache");
+    FILE *f = fopen(s_cpath, "rb");
+    if (!f) return;
+    char line[1024];
+    if (fgets(line, sizeof line, f) && !strncmp(line, "MKDDNX-SCAN1", 12))
+        while (fgets(line, sizeof line, f)) {
+            line[strcspn(line, "\r\n")] = 0;
+            char *tab = strchr(line, '\t');
+            if (!tab) continue;
+            *tab = 0;
+            cache_add(line, tab + 1, false);
+        }
+    fclose(f);
+}
+static void cache_save(void) {
+    unsigned dropped = 0;
+    for (unsigned i = 0; i < s_nce; i++) dropped += !s_ce[i].used;
+    if (!s_cpath[0] || (!s_cdirty && !dropped)) return;
+    FILE *f = fopen(s_cpath, "wb");
+    if (!f) return;
+    fputs("MKDDNX-SCAN1\n", f);
+    for (unsigned i = 0; i < s_nce; i++)
+        if (s_ce[i].used) fprintf(f, "%s\t%s\n", s_ce[i].key, s_ce[i].val);
+    fclose(f);
+    s_cdirty = false;
+}
+/* a path's size and modified time, added to sig; false if it is not there */
+static bool sig_add(char *sig, size_t n, const char *path) {
+    struct stat st;
+    if (stat(path, &st)) return false;
+    size_t l = strlen(sig);
+    snprintf(sig + l, n - l, "%llx:%llx;", (unsigned long long)st.st_size, (unsigned long long)st.st_mtime);
+    return true;
+}
+static void one_line(char *s) { /* the cache's lines have no tabs or line ends in a value */
+    for (; *s; s++)
+        if (*s == '\t' || *s == '\n' || *s == '\r') *s = ' ';
+}
+/* a cached character folder (sig<TAB>S: left out, or sig<TAB>V<TAB>base<TAB>anim<TAB>voice<TAB>name<TAB>author<TAB>cell); false: read it */
+static bool cached_character(const char *dir, const char *sig, const char *val) {
+    char copy[600], *f[9];
+    snprintf(copy, sizeof copy, "%s", val);
+    unsigned n = 0;
+    for (char *s = copy; n < 9;) {
+        f[n++] = s;
+        char *t = strchr(s, '\t');
+        if (!t) break;
+        *t = 0, s = t + 1;
+    }
+    if (n < 2 || strcmp(f[0], sig)) return false;
+    if (!strcmp(f[1], "S")) return true; /* left out last time too */
+    if (n != 8 || strcmp(f[1], "V")) return false;
+    int b = atoi(f[2]), cell = atoi(f[7]);
+    if (b < 0 || b >= CP_BASES) return false;
+    Variant *v = add_variant(b, dir, "");
+    if (!v) return true;
+    v->anim = (int8_t)atoi(f[3]);
+    v->voice = f[4][0] == 'v' ? 'v' : 0;
+    if (f[5][0]) snprintf(v->name, sizeof v->name, "%s", f[5]);
+    else default_name(v);
+    snprintf(v->author, sizeof v->author, "%s", f[6]);
+    if (cell >= 0 && cell < CP_BASES) v->cell = (uint8_t)cell, v->pinned = true;
+    added(v, dir);
+    return true;
+}
+
 /* a character folder: character.ini and driver.bmd */
 static void scan_character(const char *dir) {
-    char ini[200], p[224], base[32] = "";
+    char ini[200], p[224], base[32] = "", key[260], sig[160] = "";
     snprintf(ini, sizeof ini, "%s/character.ini", dir);
-    int b = ini_get(ini, "base", base, sizeof base) ? base_from_ini(base) : -1;
     snprintf(p, sizeof p, "%s/driver.bmd", dir);
+    snprintf(key, sizeof key, "ch|%s", dir);
+    bool sigok = sig_add(sig, sizeof sig, dir) && sig_add(sig, sizeof sig, ini) && sig_add(sig, sizeof sig, p);
+    const char *kept = sigok ? cache_get(key) : NULL;
+    if (kept && cached_character(dir, sig, kept)) return;
+    int b = ini_get(ini, "base", base, sizeof base) ? base_from_ini(base) : -1;
     if (b < 0 || !is_file(p)) {
         rt_log("charpack: %s: %s", dir, b < 0 ? "no base= (or an unknown one) in character.ini" : "no driver.bmd");
         return;
     }
-    char anims[200];
+    char anims[200], val[600];
     snprintf(anims, sizeof anims, "%s/anims", dir);
     int anim = variant_anim(p, b, is_dir(anims), dir);
-    if (anim == -2) return;
+    if (anim == -2) {
+        if (sigok) snprintf(val, sizeof val, "%s\tS", sig), cache_put(key, val);
+        return;
+    }
     Variant *v = add_variant(b, dir, "");
     if (!v) return;
     v->anim = (int8_t)anim;
     snprintf(p, sizeof p, "%s/voice", dir);
     if (is_dir(p)) v->voice = 'v';
-    if (!ini_get(ini, "name", v->name, sizeof v->name)) default_name(v);
+    char name[sizeof v->name] = "";
+    bool named = ini_get(ini, "name", name, sizeof name);
+    if (named) snprintf(v->name, sizeof v->name, "%s", name);
+    else default_name(v);
     ini_get(ini, "author", v->author, sizeof v->author);
-    char slot[32];
+    char slot[32], author[sizeof v->author];
     int cell = ini_get(ini, "slot", slot, sizeof slot) ? base_from_ini(slot) : -1;
     if (cell >= 0) v->cell = (uint8_t)cell, v->pinned = true;
+    snprintf(author, sizeof author, "%s", v->author);
+    one_line(name), one_line(author);
+    if (sigok) snprintf(val, sizeof val, "%s\tV\t%d\t%d\t%c\t%s\t%s\t%d", sig, b, (int)v->anim, v->voice ? 'v' : '-', named ? name : "", author, cell), cache_put(key, val);
     added(v, dir);
 }
 
@@ -361,6 +480,7 @@ void charpack_scan(const char *dir) {
     s_nvar = 0;
     for (int b = 0; b < CP_BASES; b++)
         s_show[b] = s_model[b] = -1;
+    cache_open(dir);
     scan_pack(dir); /* mods/characters/files */
     DIR *d = opendir(dir);
     static char subs[VAR_MAX][64];
@@ -382,6 +502,7 @@ void charpack_scan(const char *dir) {
         if (is_file(p)) scan_character(sub);
         else scan_pack(sub);
     }
+    cache_save();
     layout();
     s_pages = s_nvar ? s_var[s_nvar - 1].page + 1 : 1;
     rt_log("charpack: %u variants in %s, %d pages", s_nvar, dir, s_pages);

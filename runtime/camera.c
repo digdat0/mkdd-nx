@@ -2,6 +2,7 @@
  * view and first person (moved from native.c; natives registered there, declared in camera.h). */
 #include "camera.h"
 #include "hud.h"
+#include "items.h"
 #include "drivers.h"
 #include <math.h>
 #include <stdlib.h>
@@ -460,7 +461,8 @@ uint64_t i_FUN_802b6bd4(Ctx *c, uint8_t *M, ARGS) {
         int k = kart_id(c, M, cam);
         if (k >= 0) g_kart_last = k;
     }
-    bool back = g_look_back >> view & 1, fp = (g_first_person >> view & 1) && fp_screens(c, M);
+    /* (Ricky, 2026-12-15: no looking back while the kart is thrown about: KartBody +0x574 bit 0x80000 is set for the whole spin of a hit, seen with the Thunder Cloud) */
+    bool back = (g_look_back >> view & 1) && !(mld(c, M, body + 0x574, 4) & 0x00080000u), fp = (g_first_person >> view & 1) && fp_screens(c, M);
     if (view) g_mirror_off = 8;
     else if (g_mirror_off) g_mirror_off--;
     if (view == 0 && g_hud_mirror) { /* the game's camera, kept when none of ours below changes it */
@@ -559,12 +561,20 @@ uint64_t i_FUN_801908b4(Ctx *c, uint8_t *M, ARGS) {
     UNUSED_ARGS;
     uint32_t v = (uint32_t)a1;
     bool kart = v < 4 && (g_fp_kart >> v & 1) && !(g_look_back >> v & 1);
-    if (kart || !fp_hidden(c, M, (uint32_t)a0, v)) ctx_call_orig(c, g_native_addr[NAT_FUN_801908b4]);
+    if (kart || !fp_hidden(c, M, (uint32_t)a0, v)) {
+        uint32_t g = ghost_draw_begin(c, M, (uint32_t)a0);
+        if (g != 2) ctx_call_orig(c, g_native_addr[NAT_FUN_801908b4]);
+        if (g == 1) ghost_draw_end();
+    }
     return 0;
 }
 uint64_t i_FUN_80190a88(Ctx *c, uint8_t *M, ARGS) {
     UNUSED_ARGS;
-    if (!fp_hidden(c, M, (uint32_t)a0, (uint32_t)a1)) ctx_call_orig(c, g_native_addr[NAT_FUN_80190a88]);
+    if (!fp_hidden(c, M, (uint32_t)a0, (uint32_t)a1)) {
+        uint32_t g = ghost_draw_begin(c, M, (uint32_t)a0);
+        if (g != 2) ctx_call_orig(c, g_native_addr[NAT_FUN_80190a88]);
+        if (g == 1) ghost_draw_end();
+    }
     return 0;
 }
 

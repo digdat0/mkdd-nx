@@ -32,3 +32,7 @@ tools/tricktracks/**/*.bti
 tools/tricktracks/**/*.bmd
 tools/tricktracks/**/*.png
 tools/tricktracks/menu/art/
+
+# character/kart/track picker (tools/charpicker): its picture cache and saved selection
+tools/charpicker/thumbs/
+tools/charpicker/picker_state.json

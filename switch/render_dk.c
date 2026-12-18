@@ -1481,6 +1481,7 @@ static bool blend_uses_src_alpha(uint32_t blend) {
     return (blend & 1) && !((blend >> 11) & 1) && (sf == 4 || sf == 5 || df == 4 || df == 5);
 }
 static uint32_t const_alpha_word(uint32_t blend, uint32_t pix) {
+    if (pix >> 24) return 0x100u | (pix >> 24); /* the Boo ghost: this draw's alpha is the fade (gx.c G.fade); the kart's own TEV alpha is 0 */
     bool ca = ((blend >> 4) & 1) && ((pix >> 16) & 1);
     return ca && !blend_uses_src_alpha(blend) ? 0x100u | ((pix >> 8) & 0xFFu) : 0u;
 }

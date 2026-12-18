@@ -8,6 +8,7 @@
  * Semantics follow TEV_FS line by line. Pure C (no renderer calls) so the PC build can test it. */
 #include "tev_gen.h"
 #include "shaders_glsl.h"
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -29,6 +30,12 @@ uint64_t tev_shader_key(const TevState *t) {
     MIX(t->params[1] >> 24 & 0xFF);
     MIX(t->params[2]);
     MIX((uint32_t)t->fog_color[3]);
+    /* indirect texturing is baked in too (the matrices and the stages' commands become constants) */
+    if (t->ind_n) {
+        MIX(t->ind_n); MIX(t->ind_ref); MIX(t->ind_ss[0]); MIX(t->ind_ss[1]);
+        for (unsigned i = 0; i < 9; i++) MIX(t->ind_mtx[i]);
+        for (unsigned s = 0; s < n; s++) MIX(t->ind_cmd[s]);
+    }
 #undef MIX
     return h ? h : 1;
 }
@@ -115,7 +122,7 @@ size_t tev_gen_fs(const TevState *t, char *dst, size_t cap) {
     out(b,
            "void main() {\n"
            "vec4 R0 = tev.regs[0], R1 = tev.regs[1], R2 = tev.regs[2], R3 = tev.regs[3];\n"
-           "vec4 tx, ras, kc; float ka; vec3 ca, cb, cc, cd, col; float aa, ab, ac, ad, alpha;\n");
+           "vec4 tx, ras, kc; float ka; vec3 ca, cb, cc, cd, col; float aa, ab, ac, ad, alpha; vec2 ioff = vec2(0.0);\n");
     static const char *uvn[4] = {"v_uv01", "v_uv23", "v_uv45", "v_uv67"};
     bool rgb_in[4] = {false}, a_in[4] = {false}; /* register known to be within 0..1 */
     for (unsigned s = 0; s < n; s++) {
@@ -124,7 +131,34 @@ size_t tev_gen_fs(const TevState *t, char *dst, size_t cap) {
         char sw[6], kexpr[64];
         out(b, "// stage %u\n", s);
         swizzle(swap, (aenv >> 2) & 3, sw);
-        if (en && !((order >> 12) & 1)) out(b, "tx = texture(tex%u, %s.%s)%s;", map, uvn[tc >> 1], tc & 1 ? "zw" : "xy", sw);
+        /* Indirect texturing (BP 0x10 + stage: indirect stage bits 0-1, format 2-3, bias 4-6, matrix id 9-12): the coordinate is
+         * moved by matrix * (what the indirect map holds at its own coordinate, biased by -128 per component, as a fraction of 256).
+         * Only the plain matrices 0-2 (ids 1-3) and 8-bit maps (Rainbow Road's road, whose rainbow is this shifting); S / T
+         * matrices, wrapping and the bump alpha are not drawn. */
+        const char *tcname = NULL;
+        char tcbuf[48];
+        uint32_t ic = t->ind_n ? t->ind_cmd[s] : 0, mid = bitsu(ic, 9, 4);
+        if (en && !((order >> 12) & 1) && t->ind_n && mid >= 1 && mid <= 3 && bitsu(ic, 2, 2) == 0) {
+            uint32_t bt = bitsu(ic, 0, 2), imap = bitsu(t->ind_ref, 6 * bt, 3), itc = bitsu(t->ind_ref, 6 * bt + 3, 3);
+            uint32_t ss = t->ind_ss[bt >> 1] >> (8 * (bt & 1));
+            uint32_t k = mid - 1, A = t->ind_mtx[3 * k], B = t->ind_mtx[3 * k + 1], C = t->ind_mtx[3 * k + 2];
+#define S11(x) ((float)((int)(((x) & 0x7FFu) ^ 0x400u) - 0x400) / 1024.0f)
+            float ma = S11(A), mb = S11(A >> 11), mc = S11(B), md = S11(B >> 11), me = S11(C), mf = S11(C >> 11);
+#undef S11
+            int se = (int)(bitsu(A, 22, 2) | bitsu(B, 22, 2) << 2 | bitsu(C, 22, 2) << 4) - 17;
+            float f = exp2f((float)se) / 256.0f;
+            out(b, "{ vec3 iv = texture(tex%u, vec2(%s.%s) * vec2(%.9g, %.9g)).abg * 255.0;", imap, uvn[itc >> 1], itc & 1 ? "zw" : "xy",
+                exp2f(-(float)bitsu(ss, 0, 4)), exp2f(-(float)bitsu(ss, 4, 4)));
+            if (bitsu(ic, 4, 1)) out(b, "iv.x -= 128.0;");
+            if (bitsu(ic, 5, 1)) out(b, "iv.y -= 128.0;");
+            if (bitsu(ic, 6, 1)) out(b, "iv.z -= 128.0;");
+            out(b, "ioff = vec2(dot(iv, vec3(%.9g, %.9g, %.9g)), dot(iv, vec3(%.9g, %.9g, %.9g))); }\n", (double)(ma * f), (double)(mc * f), (double)(me * f),
+                (double)(mb * f), (double)(md * f), (double)(mf * f));
+            snprintf(tcbuf, sizeof tcbuf, "(%s.%s + ioff)", uvn[tc >> 1], tc & 1 ? "zw" : "xy");
+            tcname = tcbuf;
+        }
+        if (tcname) out(b, "tx = texture(tex%u, %s)%s;", map, tcname, sw);
+        else if (en && !((order >> 12) & 1)) out(b, "tx = texture(tex%u, %s.%s)%s;", map, uvn[tc >> 1], tc & 1 ? "zw" : "xy", sw);
         else if (en) {
             char q[16];
             snprintf(q, sizeof q, "v_q%s.%c", tc < 4 ? "0123" : "4567", "xyzw"[tc & 3]);

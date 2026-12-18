@@ -96,8 +96,9 @@ static bool lay_out(Split *s) {
     }
     char sha[41];
     sha1_hex(p + dol_off, dol_size, sha);
+    const char *listed = mod_dol_listed(sha); /* MODS holds the hash with the LAN selection applied (2.1.0+) */
     for (unsigned i = 0; i < MOD_COUNT && !s->mod; i++)
-        if (!strcmp(sha, MODS[i].dol_sha1)) s->mod = i + 1;
+        if (!strcmp(listed, MODS[i].dol_sha1) || !strcmp(sha, MODS[i].dol_sha1)) s->mod = i + 1;
     rt_log("install: patched main.dol SHA-1 %s: %s", sha, s->mod ? MODS[s->mod - 1].name : "no mod this build supports");
     s->laid_out = true;
     if (!s->dir) return true;

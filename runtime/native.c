@@ -4446,7 +4446,7 @@ volatile uint32_t g_perfect_start;
 static uint64_t i_FUN_802d5e28(Ctx *c, uint8_t *M, ARGS) {
     UNUSED_ARGS;
     uint32_t body = ram_ptr((uint32_t)a0) ? ld32(c, M, (uint32_t)a0) : 0, st = ram_ptr(body) ? ld32(c, M, body + 0xc4) : 0;
-    if (g_perfect_start && ram_ptr(st) && mld(c, M, st, 1) == 3 && !(ld32(c, M, body + 0x578) & 8)) {
+    if (g_perfect_start && ram_ptr(st) && mld(c, M, st, 1) == 3 && (g_onl_rules || !(ld32(c, M, body + 0x578) & 8))) { /* (online: a cheat of the whole lobby, the computer too) */
         uint32_t f = ld16(c, M, body + 0x590);
         mst(c, M, body + 0x590, 2, ((f & ~0x21u) | 2) & 0xffff);
         mst(c, M, body + 0x574, 4, ld32(c, M, body + 0x574) & ~0x02000000u);
@@ -4499,6 +4499,7 @@ static uint16_t s_draft_flash[8]; /* a draft boost's frames left: the streaks at
 static bool s_draft_in[8];
 volatile float g_draft_show[4];
 volatile uint32_t g_draft_views, g_draft_seq;
+bool g_mash_own; /* native.c's own call of KartGame::MakeMashDash is in progress */
 static uint64_t i_FUN_8029fd40(Ctx *c, uint8_t *M, ARGS) {
     UNUSED_ARGS;
     uint32_t ctrl = (uint32_t)a0;
@@ -4574,7 +4575,9 @@ static uint64_t i_FUN_8029fd40(Ctx *c, uint8_t *M, ARGS) {
         uint32_t game = ld32(c, M, b + 0xf0);
         if (!ram_ptr(game)) continue;
         const uint32_t args[1] = {game};
+        g_mash_own = true; /* the draft's own boost: items.c does not hold back this one */
         ctx_call_guest(c, 0x802AD2F0u, args, 1); /* KartGame::MakeMashDash */
+        g_mash_own = false;
         if (!(ld32(c, M, b + 0x574) & 0x4000)) continue; /* the game refused it (a star, a hit, ...) */
         uint16_t f = DRAFT_BOOST[lvl];
         if (cpu && cl == 1) f = (uint16_t)(f * DRAFT_CPU_WEAK);

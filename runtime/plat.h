@@ -38,6 +38,11 @@ uint32_t plat_thread_handle(void); /* Switch: kernel handle of the calling threa
 __attribute__((noreturn)) void plat_park_forever(void);
 #ifdef __SWITCH__
 void plat_pause_threads(void); /* stop every thread pthread_start made (exit) */
+/* The hang recorder: a thread of its own (high priority, core 2, asleep all but once a second). When the
+ * main loop stops counting g_plat_main_beat for 4 s it writes where every thread is to path. Called from
+ * the main thread. */
+extern volatile uint32_t g_plat_main_beat;
+void plat_hang_watch_start(const char *path);
 #endif
 /* Sockets (Switch: socketInitializeDefault, counted: the last plat_net_down stops them; elsewhere
  * nothing to do). false: no network. */

@@ -127,7 +127,7 @@ int route_load(float (*pts)[3], int16_t *group, int max, int want, int *start, i
     }
     if (net) {
         int order[ROUTE_FILE_NETS], count = nets < ROUTE_FILE_NETS ? nets : ROUTE_FILE_NETS, n = 0;
-        uint64_t r = plat_now_ns() / 1000 | 1;
+        uint64_t r = (g_onl_rules ? g_onl_seed : plat_now_ns() / 1000) | 1; /* (online: the same routes on every console) */
         for (int k = 0; k < count; k++) order[k] = k;
         for (int k = count - 1; k > 0; k--) { /* shuffled (xorshift from the clock) */
             r ^= r << 13, r ^= r >> 7, r ^= r << 17;
@@ -152,7 +152,7 @@ int route_load(float (*pts)[3], int16_t *group, int max, int want, int *start, i
         if (n) rt_log("route: %s, network %s of %d", path, list, nets);
         return n;
     }
-    int pick = (int)(plat_now_ns() / 1000 % (uint64_t)loops), at = 0, n = 0;
+    int pick = (int)((g_onl_rules ? g_onl_seed >> 8 : plat_now_ns() / 1000) % (uint64_t)loops), at = 0, n = 0;
     rewind(f);
     while (n < max && get_line(line, sizeof line, f)) {
         float x, y, z;

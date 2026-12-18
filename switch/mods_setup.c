@@ -6,6 +6,7 @@
 #include <strings.h>
 #include <sys/stat.h>
 #include "../runtime/rt.h"
+#include "../runtime/items.h"
 #include "../runtime/plat.h"
 #include "../runtime/table.h"
 #include "menu.h"
@@ -77,6 +78,32 @@ static bool is_dir(const char *path) {
     return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
 }
 
+/* The kart and character folders are read on threads of their own while the rest of the setup goes on (each is
+ * many small files on the SD card: boot spent seconds on them one after the other). Only with the standard disc:
+ * a level pack's disc is swapped in while the setup runs. */
+typedef struct { const char *dir; void (*scan)(const char *); int done; } ScanJob;
+/* the characters: the scan, then the pictures it needs registered (both read the disc and the files; the pause screen's
+ * pictures are registered after, never beside them: the registry has no lock) */
+static void chars_scan(const char *dir) {
+    charpack_scan(dir);
+    charpack_art_init();
+}
+static void scan_thread(void *arg) {
+    ScanJob *j = arg;
+    j->scan(j->dir);
+    __atomic_store_n(&j->done, 1, __ATOMIC_RELEASE);
+}
+/* start it, or run it now if no thread starts: true if it is running on its own */
+static bool scan_start(ScanJob *j, const char *name, const char *dir, void (*scan)(const char *), bool bg) {
+    *j = (ScanJob){dir, scan, 0};
+    if (bg && pthread_start(name, scan_thread, j, 256u << 10, -1, 0)) return true;
+    scan(dir);
+    return false;
+}
+static void scan_wait(ScanJob *j, bool running) {
+    while (running && !__atomic_load_n(&j->done, __ATOMIC_ACQUIRE)) plat_sleep_ns(1000000);
+}
+
 const char *mods_setup(const ModsHost *h) {
     const char *M = h->mods_dir, *key = NULL;
     char err[512], dir[512], line[560];
@@ -144,18 +171,22 @@ const char *mods_setup(const ModsHost *h) {
     menu_set_langs(langs, lang);
     menu_set_mods(found, pick);
     static char karts[512], chars[512];
+    static ScanJob kart_job, char_job;
     snprintf(karts, sizeof karts, "%s/karts", M);
-    bool kf = is_dir(karts);
-    if (kf && g_set.karts) kartpack_scan(karts);
+    snprintf(chars, sizeof chars, "%s/characters", M);
+    bool kf = is_dir(karts), cf = is_dir(chars), kart_bg = false, char_bg = false;
+    if (kf && g_set.karts) kart_bg = scan_start(&kart_job, "kartscan", karts, kartpack_scan, !pick);
+    if (cf && g_set.characters) char_bg = scan_start(&char_job, "charscan", chars, chars_scan, !pick);
+    static char items[512]; /* custom items: the standard game only (their hooks are its code's) */
+    snprintf(items, sizeof items, "%s/items", M);
+    menu_set_items(!pick && is_dir(items) && items_scan(items));
+    scan_wait(&kart_job, kart_bg);
     menu_set_karts(kf, kf && g_set.karts);
     menu_set_audio(audio != NULL, disc_overlay_stream_count() != 0);
-    pause_art_init(); /* the pause screen's controller picture */
     /* driver variants, unless EXTRA CHARACTERS is off (then nothing of them is read) */
-    snprintf(chars, sizeof chars, "%s/characters", M);
-    bool cf = is_dir(chars);
-    if (cf && g_set.characters) charpack_scan(chars);
+    scan_wait(&char_job, char_bg);
+    pause_art_init(); /* the pause screen's controller picture */
     menu_set_chars(cf, cf && g_set.characters);
-    charpack_art_init();
     charvoice_preload();
     return key;
 }

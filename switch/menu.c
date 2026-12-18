@@ -12,6 +12,7 @@
 #include <sys/stat.h>
 
 #ifndef __SWITCH__
+#include "items.h"
 #include "../win/nx_compat.h" /* the Windows build (win/) */
 #include "../win/wincfg.h"
 #define SW_PC(sw, pc) (pc) /* the Switch's text, the PC's */
@@ -21,12 +22,14 @@
 #endif
 
 #include "menu.h"
+#include "../runtime/items.h"
 #include "../runtime/customtrack.h"
 #include "gfx.h"
 #include "render.h"
 #include "hdtex.h"
 #include "ui_font.h"
 #include "lansel_view.h"
+#include "../runtime/online_ui.h"
 #include "charpack_art.h"
 #include "route.h"
 #include "pause_art.h"
@@ -179,6 +182,7 @@ static void defaults(void) {
     g_set.ssaa = 0;
     g_set.sharpen = 0;
     g_set.show_fps = 0;
+    g_set.show_ping = false;
     g_set.rumble = 1; /* low: the game's own Rumble option then works as players expect */
     g_set.unlock_all = false;
     g_set.any_kart = false;
@@ -207,6 +211,7 @@ static void defaults(void) {
     g_set.characters = true;
     g_set.audio = true;
     g_set.karts = true;
+    g_set.items = 1;
     snprintf(g_set.mod, sizeof g_set.mod, "auto");
     g_set.language = 0;
     g_set.fov[0] = 0; /* 4:3: the game's view */
@@ -296,6 +301,7 @@ void settings_load(const char *path) {
         else if (!strcmp(k, "supersampling")) g_set.ssaa = atoi(v) < 0 || atoi(v) > 2 ? 0 : atoi(v);
         else if (!strcmp(k, "ultrawide")) g_set.ultra = atoi(v) < 0 || atoi(v) > 2 ? 0 : atoi(v);
         else if (!strcmp(k, "show_fps")) g_set.show_fps = atoi(v) < 0 ? 0 : atoi(v) > 2 ? 2 : atoi(v);
+        else if (!strcmp(k, "show_ping")) g_set.show_ping = atoi(v) != 0;
         else if (!strcmp(k, "rumble")) g_set.rumble = atoi(v) < 0 ? 0 : atoi(v) > 2 ? 2 : atoi(v);
         else if (!strcmp(k, "unlock_all")) g_set.unlock_all = atoi(v) != 0;
         else if (!strcmp(k, "any_kart")) g_set.any_kart = atoi(v) != 0;
@@ -327,6 +333,9 @@ void settings_load(const char *path) {
         else if (!strcmp(k, "characters")) g_set.characters = atoi(v) != 0;
         else if (!strcmp(k, "audio")) g_set.audio = atoi(v) != 0;
         else if (!strcmp(k, "karts")) g_set.karts = atoi(v) != 0;
+        else if (!strcmp(k, "items")) g_set.items = atoi(v) < 0 || atoi(v) > 2 ? 1 : atoi(v);
+        else if (!strcmp(k, "items_off")) g_set.items_off = (unsigned)strtoul(v, NULL, 16);
+        else if (!strcmp(k, "test_item")) g_set.test_item = atoi(v) == 1;
         else if (!strcmp(k, "mod")) snprintf(g_set.mod, sizeof g_set.mod, "%s", v);
         else if (!strcmp(k, "language")) {
             g_set.language = 0;
@@ -438,7 +447,7 @@ void settings_save(void) {
             g_set.logging, g_set.rumble, g_set.unlock_all, g_set.hd_textures, g_set.fov[0], g_set.fov[1], g_set.aniso, g_set.border, g_set.docked_res,
             g_set.profiler, g_set.mod, g_set.handheld_res, g_set.hud_hide, g_set.hud_style, g_set.speed_kmh, g_set.camera, g_set.drv_up, g_set.drv_forward, g_set.drv_tilt, g_set.kart_up, g_set.kart_forward, g_set.kart_tilt, g_set.any_kart);
     fprintf(f, "ultrawide=%d\nsupersampling=%d\nsharpen=%d\n", g_set.ultra, g_set.ssaa, g_set.sharpen); /* PC only: the Switch keeps it as it is */
-    fprintf(f, "gpu_test=%d\n", g_set.gpu_test);
+    fprintf(f, "gpu_test=%d\nshow_ping=%d\n", g_set.gpu_test, g_set.show_ping);
     fprintf(f, "language=%s\n", LANG_NAMES[g_set.language > 0 && g_set.language < LANG_COUNT ? g_set.language : 0]);
     fprintf(f, "menu_hold=%d\n", g_set.menu_hold);
     fprintf(f, "map_version=3\n");
@@ -455,6 +464,8 @@ void settings_save(void) {
     fprintf(f, "characters=%d\n", g_set.characters);
     fprintf(f, "audio=%d\n", g_set.audio);
     fprintf(f, "karts=%d\n", g_set.karts);
+    fprintf(f, "items=%d\nitems_off=%x\n", g_set.items, g_set.items_off);
+    if (g_set.test_item) fprintf(f, "test_item=1\n");
     fprintf(f, "game_clocks=%d\n", g_set.game_clocks);
     fprintf(f, "split_side_by_side=%d\n", g_set.vsplit);
     fprintf(f, "split_solo_objects=%d\n", g_set.split_objects);
@@ -567,10 +578,11 @@ void color_adjust(float adj[3]) {
 /* Pages by what they change: graphics (the picture), controls (pads, buttons, rumble), game
  * (unlock all), multiplayer (LAN play), mods (MKDD Plus, HD textures), debugging (diagnostics), update. */
 enum { PAGE_MAIN, PAGE_MAP, PAGE_EXIT, PAGE_COLOR, PAGE_DEBUG, PAGE_GFX, PAGE_UPDATE, PAGE_CTRL, PAGE_GAME, PAGE_MODS, PAGE_HUD, PAGE_CHEATS, PAGE_SPECIAL, PAGE_CAM, PAGE_KART,
-       PAGE_MULTI, PAGE_LAN, PAGE_BATTLE, PAGE_DRAFT, PAGE_PLAYER, PAGE_COUNT };
+       PAGE_MULTI, PAGE_LAN, PAGE_ITEMS, PAGE_BATTLE, PAGE_DRAFT, PAGE_PLAYER, PAGE_ONLINE /* menu_online.inc: its own screen */, PAGE_COUNT };
 /* the main page's rows; UPDATE and DEBUG sit on EXIT GAME's row, at its right (LEFT/RIGHT there) */
 enum { M_GAME, M_GFX, M_CAM, M_CTRL, M_MULTI, M_MODS, M_CHEATS, M_EXIT, M_UPDATE, M_DEBUG, M_COUNT };
-enum { MD_MOD, MD_LANG, MD_AUDIO, MD_HD, MD_CHARS, MD_KARTS, MD_RESTART, MD_BACK, MD_COUNT };
+enum { MD_MOD, MD_LANG, MD_AUDIO, MD_HD, MD_CHARS, MD_KARTS, MD_ITEMS, MD_TEST, MD_RESTART, MD_BACK, MD_COUNT };
+static int mods_row(int r) { return r >= MD_TEST && !g_set.test_item ? r + 1 : r; }
 enum { MP_SPLIT, MP_SOLO, MP_LAN, MP_BACK, MP_COUNT };
 /* LAN PLAY's page (A on MULTIPLAYER's LAN PLAY): RESTART NOW only while a change waits for one (lan_rows) */
 enum { LN_LAN, LN_PEER, LN_LINK, LN_RESTART, LN_BACK, LN_COUNT };
@@ -620,6 +632,9 @@ static bool chars_pending(void) { return s_chars_found && g_set.characters != s_
 static bool s_karts_found, s_karts_running;
 void menu_set_karts(bool found, bool running) { s_karts_found = found, s_karts_running = running; }
 static bool karts_pending(void) { return s_karts_found && g_set.karts != s_karts_running; }
+/* mods/items: an item this build plays was there at start-up; EXTRA ITEMS needs no restart (items.c reads it each race) */
+static bool s_items_found;
+void menu_set_items(bool found) { s_items_found = found; }
 /* mods/audio: there at start-up, and played then */
 static bool s_audio_found, s_audio_running;
 void menu_set_audio(bool found, bool running) { s_audio_found = found, s_audio_running = running; }
@@ -748,18 +763,27 @@ static const char *SPECIAL_NAMES[10] = {"FIREBALLS", "HEART", "EGG", "CHAIN CHOM
 /* the item kinds of SPECIAL_NAMES 0-8 (runtime g_special) */
 static const uint8_t SPECIAL_KIND[9] = {7, 0x11, 0xe, 0x15, 8, 0xb, 4, 1, 0xc};
 void cheats_apply(void) {
-    if (g_lan_play) { /* the game's own on every console (rt.h) */
-        g_mt_sweeps = 3, g_mt_speed = 1.3f, g_mt_length = 1.0f, g_mt_cpu = 0;
-        g_perfect_start = 0;
-        g_draft = 0;
-        g_coins = 0;
+    if (g_lan_play || g_onl_rules) { /* the game's own on every console (rt.h); an online session's rules: the host's */
+        /* the lobby's coins, drafting and cheats: every kart's, the computer's too. Each value is worked out first and written once: the game
+         * runs on another thread, and a value set off and then on again was read in between (2026-12-13, consoles parting) */
+        const bool onl = g_onl_rules && !g_lan_play;
+        const uint32_t ex = onl ? g_onl_ex : 0;
+        const uint32_t sw = ex >> ONL_EX_SWEEPS_AT & 3, sp = ex >> ONL_EX_SPEED_AT & 15, ln = ex >> ONL_EX_LENGTH_AT & 15;
+        g_mt_sweeps = 3 - (sw < 3 ? sw : 0);
+        g_mt_speed = onl ? MT_SPEEDS[sp % MT_N_SPEEDS].v : 1.3f;
+        g_mt_length = onl ? MT_LENGTHS[ln % MT_N_LENGTHS].v : 1.0f;
+        g_mt_cpu = sw || sp || ln; /* (the computer's own drifting left alone without a mini-turbo cheat) */
+        g_perfect_start = (ex & ONL_EX_START) != 0;
+        g_draft = ex >> ONL_EX_DRAFT_AT & 3;
+        if (onl) g_draft_cpu = 2, g_draft_range = 1;
+        g_coins = ex & ONL_EX_COINS;
+        for (int i = 0; i < 21; i++) g_special[i] = i && (ex & ONL_EX_SPECIAL) ? SPECIAL_ANY : 0;
         g_battle_cpus = g_set.battle_cpus; /* battle.c keeps Wi-Fi races the game's own */
         g_battle_karts = (uint32_t)g_set.battle_karts;
         g_bomb_hits = (uint32_t)g_set.bomb_hits;
         g_vs_karts = 0;
-        g_jump_power = 0;
-        g_tricks = 0;
-        memset((void *)g_special, 0, sizeof g_special);
+        g_jump_power = onl ? JUMP_POWER[g_onl_jump_pow & 3] : 0;
+        g_tricks = onl ? g_onl_tricks : 0;
         return;
     }
     g_mt_sweeps = (uint32_t)g_set.mt_sweeps;
@@ -771,6 +795,7 @@ void cheats_apply(void) {
     g_draft_cpu = (uint32_t)(g_set.draft_cpu % 3);
     g_draft_range = (uint32_t)(g_set.draft_range % 3);
     g_coins = (uint32_t)g_set.coins;
+    g_items_mode = g_set.items, g_items_off = g_set.items_off;
     g_battle_cpus = g_set.battle_cpus;
     g_battle_karts = (uint32_t)g_set.battle_karts;
     g_bomb_hits = (uint32_t)g_set.bomb_hits;
@@ -780,7 +805,7 @@ void cheats_apply(void) {
     special_apply();
 }
 void special_apply(void) {
-    if (g_lan_play) return; /* cheats_apply's stock values */
+    if (g_lan_play || g_onl_rules) return; /* cheats_apply's stock values */
     for (int i = 0; i < 20; i++) {
         int s = g_set.special[i] % 10;
         g_special[i + 1] = g_set.special_mode == 0 ? 0 : g_set.special_mode == 1 || s == 9 ? SPECIAL_ANY : SPECIAL_KIND[s];
@@ -803,7 +828,7 @@ static const char *hud_value(void) {
 }
 static const char *FOV_NAMES[5] = {"NORMAL", "WIDE", "WIDER", "WIDEST", "WIDEEE"};
 static const char *ANISO_NAMES[5] = {"NORMAL", "2X", "4X", "8X", "16X"};
-enum { D_FPS, D_LOG, D_PROF, D_GPUTEST, D_CLOCKS, D_BACK, D_COUNT };
+enum { D_FPS, D_PING, D_LOG, D_PROF, D_GPUTEST, D_CLOCKS, D_BACK, D_COUNT };
 static const char *AA_NAMES[3] = {"OFF", "2X", "4X"};
 static const char *FPS_NAMES[3] = {"OFF", "FPS", "FPS + TIMES"};
 static const char *RUMBLE_NAMES[3] = {"OFF", "LOW", "HIGH"};
@@ -907,7 +932,8 @@ static int page_rows(int page) {
     case PAGE_KART: return KA_COUNT;
     case PAGE_CHEATS: return CH_COUNT;
     case PAGE_SPECIAL: return SP_COUNT;
-    case PAGE_MODS: return MD_COUNT;
+    case PAGE_MODS: return MD_COUNT - !g_set.test_item;
+    case PAGE_ITEMS: return items_found() + 2; /* the items, ALL, BACK */
     case PAGE_MULTI: return MP_COUNT;
     case PAGE_LAN: return LN_COUNT; /* the most it shows */
     case PAGE_UPDATE: return U_COUNT;
@@ -922,7 +948,7 @@ static int page_rows(int page) {
 static int page_parent(int page) {
     if (s_mpl && (page == PAGE_MAP || page == PAGE_CAM)) return PAGE_PLAYER;
     return page == PAGE_COLOR ? PAGE_GFX : page == PAGE_MAP ? PAGE_CTRL : page == PAGE_HUD ? PAGE_CAM : page == PAGE_BATTLE || page == PAGE_DRAFT ? PAGE_GAME
-           : page == PAGE_SPECIAL ? PAGE_CHEATS : page == PAGE_KART ? PAGE_CAM : page == PAGE_LAN ? PAGE_MULTI : PAGE_MAIN;
+           : page == PAGE_ITEMS ? PAGE_MODS : page == PAGE_SPECIAL ? PAGE_CHEATS : page == PAGE_KART ? PAGE_CAM : page == PAGE_LAN ? PAGE_MULTI : PAGE_MAIN;
 }
 
 static bool s_close_only; /* opened by menu_open with OPEN MENU on hold: a dropped controller must not hand over the options */
@@ -959,9 +985,77 @@ void menu_open(const char *notice) {
     snprintf(s_notice, sizeof s_notice, "%s", notice ? notice : "");
 }
 
+/* ---- the online screen (menu_online.inc) ---- */
+static OnlUi s_ou;
+static int g_menu_returns; /* the screen opened by itself after a race (test script waits) */
+static bool s_onl_was_starting;
+static bool onl_input(uint64_t down, uint64_t held);
+static void onl_input_extra(int pad, uint64_t down);
+static void onl_draw(int w, int h);
+static void onl_overlay(int w, int h, const char *banner, bool quit_ask, int sel);
+static void onl_cover(int w, int h);
+static bool onl_wipe_on(void);
+static void onl_wipe(int w, int h);
+enum { OS_CHOOSE, OS_PARTY };
+static void onl_open_screen(int scr);
+static void onl_refresh(void) {
+    onlui_tick();
+    onlui_get(&s_ou);
+}
+/* the menu closes to let the game go on */
+static uint64_t s_onl_closed_at; /* when the online screen last closed: the next half minute is logged */
+static void onl_menu_close(uint64_t held) { s_onl_closed_at = plat_now_ns(), s_open = false, s_block = s_pressed & held, s_block_pl = s_mpl, s_preview = false, s_notice[0] = 0, menu_end(); }
+
+static bool menu_input_real(const uint64_t down_[4], const uint64_t held_[4], bool *quit);
+/* test (MKDD_MENU_SCRIPT="M D D D D D A ..."): player 1's presses, one every 30 frames from frame 600 (U D L R A X + = Plus, r = R, b = B, c a screenshot, M = Minus, . nothing; T P F S O N B wait for the title screen / 2 players / a lobby found / all ready);
+ * the real menu navigation then runs exactly as with a pad */
 bool menu_input(const uint64_t down_[4], const uint64_t held_[4], bool *quit) {
+    static const char *scr = (const char *)1;
+    static int frame, pos;
+    if (scr == (const char *)1) scr = getenv("MKDD_MENU_SCRIPT");
+    uint64_t d[4] = {down_[0], down_[1], down_[2], down_[3]}, h[4] = {held_[0], held_[1], held_[2], held_[3]};
+    if (scr && ++frame >= 600 && (frame - 600) % 30 == 0) {
+        while (scr[pos] == ' ') pos++;
+        char c = scr[pos];
+        /* waits: T the game's title screen, P two players in the lobby, F a lobby found, S everyone ready (can start), O the lobby page up (opened by itself after a race), N the online page open (from the title's ONLINE PLAY) */
+        static int s_b_passed; /* returns the script's B waits have passed */
+        if (c == 'T' || c == 'P' || c == 'F' || c == 'S' || c == 'O') onlui_get(&s_ou); /* (a wait can come before the menu has been opened) */
+        bool wait = (c == 'N' && !(s_open && s_page == PAGE_ONLINE)) || (c == 'T' && !s_ou.at_title) || (c == 'P' && s_ou.count < 2) || (c == 'F' && s_ou.nfound < 1) || (c == 'S' && !s_ou.can_start) || (c == 'O' && !(s_open && s_page == PAGE_ONLINE && s_ou.state == OUI_LOBBY)) || (c == 'B' && g_menu_returns <= s_b_passed);
+        if (c == 'B' && !wait) s_b_passed++;
+        if (c == 'N' || c == 'T' || c == 'P' || c == 'F' || c == 'S' || c == 'O' || c == 'B') { if (!wait) pos++; c = 0; }
+        if (c) {
+            pos++;
+            if (c == 'c') { /* test: the screen to logs/ui_N.ppm */
+                static char shot[4][64];
+                static int ns;
+                snprintf(shot[ns & 3], sizeof shot[0], "logs/ui_%02d.ppm", ns), render_capture(shot[ns & 3]), ns++;
+            }
+            uint64_t b = c == 'U' ? HidNpadButton_Up : c == 'D' ? HidNpadButton_Down : c == 'L' ? HidNpadButton_Left : c == 'R' ? HidNpadButton_Right
+                       : c == 'A' ? HidNpadButton_A : c == 'M' ? HidNpadButton_Minus : c == 'X' ? HidNpadButton_X : c == '+' ? HidNpadButton_Plus
+                       : c == 'r' ? HidNpadButton_R : c == 'b' ? HidNpadButton_B : 0;
+            /* (a, d, e, l, w: A, Down, Right, Left, Up on the second controller) */
+            const uint64_t b2 = c == 'a' ? HidNpadButton_A : c == 'd' ? HidNpadButton_Down : c == 'e' ? HidNpadButton_Right : c == 'l' ? HidNpadButton_Left : c == 'w' ? HidNpadButton_Up : 0;
+            d[0] |= b, h[0] |= b, d[1] |= b2, h[1] |= b2;
+            { static int nth; rt_log("menu script #%d: %c (page %d, row %d, online state %d)", ++nth, c, s_page, s_sel[s_page], (int)s_ou.state); }
+        }
+    }
+    return menu_input_real(d, h, quit);
+}
+static bool menu_input_real(const uint64_t down_[4], const uint64_t held_[4], bool *quit) {
     if (!s_open) {
         s_block &= held_[s_block_pl & 3];
+        if (s_onl_closed_at) { /* what the console sees after the online screen (a freeze on leaving, 2026-12-14) */
+            static uint64_t said, pressed;
+            const uint64_t now = plat_now_ns();
+            pressed |= down_[0];
+            if (now - s_onl_closed_at > 30000000000ull) s_onl_closed_at = 0;
+            else if (now - said >= 1000000000ull) {
+                said = now;
+                rt_log("menu: %.0f s after the online screen: pressed %llx, held %llx, kept from the game %llx", (double)(now - s_onl_closed_at) / 1e9,
+                       (unsigned long long)pressed, (unsigned long long)held_[0], (unsigned long long)s_block);
+                pressed = 0;
+            }
+        }
         static uint32_t cam_last;
         static int cam_idle = 100;
         uint32_t cam = g_cam_frames[0];
@@ -971,7 +1065,22 @@ bool menu_input(const uint64_t down_[4], const uint64_t held_[4], bool *quit) {
         /* any player's -: their menu (players 2-4: their camera and buttons). OPEN MENU on hold: from a
          * fresh press, so holding on after closing the menu doesn't reopen it */
         static uint64_t hold_from[4];
-        for (int p = 0; p < 4 && !s_open; p++) {
+        s_onl_was_starting = onlui_starting();
+        if (onlui_title_take_open()) { /* the network entry on the title menu: the chooser */
+            menu_begin(0), s_open = true, s_page = PAGE_ONLINE, s_close_only = false, onl_open_screen(OS_CHOOSE);
+            return true;
+        }
+        if (onlui_take_returned() && !g_onl_race) { /* a race of the session ended: the lobby is where it goes on */
+            menu_begin(0), s_open = true, s_page = PAGE_ONLINE, s_close_only = false, onl_open_screen(OS_PARTY);
+            g_menu_returns++, rt_log("menu: the lobby page opened by itself after a race (%d)", g_menu_returns);
+            return true;
+        }
+        { /* test (MKDD_MENU_TEST=online): the menu opens on the ONLINE page a while after start-up */
+            static int test = -1, frames;
+            if (test < 0) test = getenv("MKDD_MENU_TEST") != NULL;
+            if (test && ++frames == 1500) menu_begin(0), s_open = true, s_page = PAGE_ONLINE, s_close_only = false, onl_open_screen(OS_PARTY);
+        }
+        for (int p = 0; p < 4 && !s_open && !g_onl_race && !onlui_starting(); p++) { /* (an online race, or one loading, cannot be paused: the others would wait) */
             bool minus = down_[p] & HidNpadButton_Minus;
             if (!(held_[p] & HidNpadButton_Minus)) hold_from[p] = 0;
             else if (minus) hold_from[p] = plat_now_ns();
@@ -985,12 +1094,36 @@ bool menu_input(const uint64_t down_[4], const uint64_t held_[4], bool *quit) {
     s_pressed |= down;
     const uint64_t UP = HidNpadButton_Up | HidNpadButton_StickLUp, DOWN = HidNpadButton_Down | HidNpadButton_StickLDown;
     const uint64_t SIDE = HidNpadButton_Left | HidNpadButton_Right | HidNpadButton_StickLLeft | HidNpadButton_StickLRight;
+    if (s_page == PAGE_ONLINE) onl_refresh();
+    if (onlui_starting() && !s_onl_was_starting) { /* the host started: the game must be free to be driven */
+        s_onl_was_starting = true;
+        onl_menu_close(held);
+        return true;
+    }
+    s_onl_was_starting = onlui_starting();
+    if (s_page == PAGE_ONLINE) {
+        for (int p = 0; p < 4; p++) onl_input_extra(p, down_[p]);
+        return onl_input(down, held), true;
+    }
     int count = s_page == PAGE_LAN ? lan_rows() : page_rows(s_page);
     int *sel = &s_sel[s_page];
     if (s_page == PAGE_LAN && *sel >= count) *sel = count - 1; /* RESTART NOW gone */
     if (s_page == PAGE_MAIN && *sel > M_EXIT && (down & (UP | DOWN))) *sel = M_EXIT; /* UPDATE, DEBUG: on EXIT GAME's row */
-    if (down & UP) *sel = (*sel + count - 1) % count;
-    if (down & DOWN) *sel = (*sel + 1) % count;
+    if (s_page == PAGE_ITEMS) { /* a grid: UP and DOWN by a row, LEFT and RIGHT by a tile */
+        const int rows_ = (count + 5) / 6;
+        int step = down & UP ? -6 : down & DOWN ? 6 : 0;
+        if (step) {
+            int to = *sel + step;
+            if (to < 0) to = *sel + 6 * (rows_ - 1) < count ? *sel + 6 * (rows_ - 1) : count - 1;
+            else if (to >= count) to = *sel / 6 == rows_ - 1 ? *sel % 6 : count - 1;
+            *sel = to;
+        }
+        if (down & (HidNpadButton_Left | HidNpadButton_StickLLeft)) *sel = (*sel + count - 1) % count;
+        if (down & (HidNpadButton_Right | HidNpadButton_StickLRight)) *sel = (*sel + 1) % count;
+    } else {
+        if (down & UP) *sel = (*sel + count - 1) % count;
+        if (down & DOWN) *sel = (*sel + 1) % count;
+    }
     if (down & (UP | DOWN)) s_notice[0] = 0;
     bool ok = down & HidNpadButton_A, side = down & SIDE;
     bool left = down & (HidNpadButton_Left | HidNpadButton_StickLLeft);
@@ -1032,6 +1165,7 @@ bool menu_input(const uint64_t down_[4], const uint64_t held_[4], bool *quit) {
     if (s_page == PAGE_DEBUG && (ok || side)) {
         switch (row_item(PAGE_DEBUG, *sel)) {
         case D_FPS: g_set.show_fps = (g_set.show_fps + (left ? 2 : 1)) % 3; settings_save(); break;
+        case D_PING: g_set.show_ping = !g_set.show_ping; settings_save(); break;
         case D_LOG:
             /* A / right: next mode, left: previous */
             g_set.logging = (g_set.logging + (left ? LOG_MODES - 1 : 1)) % LOG_MODES;
@@ -1111,15 +1245,33 @@ bool menu_input(const uint64_t down_[4], const uint64_t held_[4], bool *quit) {
         return true;
     }
     if (s_page == PAGE_MODS && (ok || side)) {
-        switch (*sel) {
+        switch (mods_row(*sel)) {
         case MD_MOD: if (s_mods_found) { mod_step(left ? -1 : 1); settings_save(); } break;
         case MD_LANG: if (s_langs_found) { lang_step(left ? -1 : 1); settings_save(); } break;
         case MD_HD: g_set.hd_textures = !g_set.hd_textures; settings_save(); break;
         case MD_AUDIO: if (s_audio_found && mod_is_plus(mods_pick(s_mods_found))) { g_set.audio = !g_set.audio; settings_save(); } break;
         case MD_CHARS: if (s_chars_found) { g_set.characters = !g_set.characters; settings_save(); } break;
         case MD_KARTS: if (s_karts_found) { g_set.karts = !g_set.karts; settings_save(); } break;
+        case MD_ITEMS:
+            if (!s_items_found) break;
+            if (ok && g_set.items) { s_page = PAGE_ITEMS; s_sel[PAGE_ITEMS] = 0; break; }
+            g_set.items = (g_set.items + (left ? 2 : 1)) % 3; g_items_mode = g_set.items; settings_save();
+            break;
+        case MD_TEST: if (s_items_found && g_set.items) items_cheat_step(left ? -1 : 1); break;
         case MD_RESTART: if (ok) restart_now(quit); break;
         case MD_BACK: if (ok) s_page = PAGE_MAIN; break;
+        }
+        return true;
+    }
+    if (s_page == PAGE_ITEMS && ok) {
+        const int n = items_found();
+        if (*sel == n + 1) s_page = PAGE_MODS;
+        else {
+            unsigned all = 0;
+            for (int i = 0; i < n; i++) all |= 1u << items_id(i);
+            g_set.items_off = *sel < n ? g_set.items_off ^ 1u << items_id(*sel) : g_set.items_off & all ? g_set.items_off & ~all : g_set.items_off | all;
+            g_items_off = g_set.items_off;
+            settings_save();
         }
         return true;
     }
@@ -1347,7 +1499,7 @@ const char *font_glyph(char c) {
  * shape: a 5x7 bitmap glyph, a solid box, a MarioFont letter (atlas from the disc), a rounded
  * box, a star or a right-pointing arrow. No buffers to manage, ~100 instances a frame. */
 #define BATCH GFX_UI_BATCH
-enum { SH_GLYPH, SH_BOX, SH_FONT, SH_ROUND, SH_STAR, SH_ARROW, SH_IMAGE, SH_LINE };
+enum { SH_GLYPH, SH_BOX, SH_FONT, SH_ROUND, SH_STAR, SH_ARROW, SH_IMAGE, SH_LINE, SH_SPLAT };
 static GfxUiBatch s_b;
 static int s_n;
 static GfxTex s_tex; /* the batch's texture: the font atlas or a picture */
@@ -1474,6 +1626,48 @@ static void draft_streaks(int w, int h) {
     }
 }
 
+/* The Blooper's ink (runtime/items.c): splats over an inked player's screen, sliding down as they evaporate (each shrinks
+ * from its edges and thins, the small ones first). Gone once the
+ * race stops stepping (pause, the race over) for a fifth of a second, as the drafting streaks are. */
+static bool ink_on(void) {
+    static unsigned seen;
+    static uint64_t at;
+    float a[4];
+    unsigned q, views = items_ink(a, &q);
+    uint64_t now = plat_now_ns();
+    if (q != seen) seen = q, at = now;
+    if (!at || now - at > 200000000ull) return false;
+    for (unsigned v = 0; v < views; v++)
+        if (a[v] > 0.01f) return true;
+    return false;
+}
+static void ink_draw(int w, int h) {
+    /* each splat's middle (of its screen) and half-size (of the screen's height), as Mario Kart Wii scatters them */
+    static const float SPLAT[16][3] = {{0.48f, 0.40f, 0.40f}, {0.83f, 0.20f, 0.33f}, {0.14f, 0.24f, 0.29f}, {0.72f, 0.73f, 0.31f},
+                                       {0.27f, 0.72f, 0.27f}, {0.97f, 0.58f, 0.21f}, {0.04f, 0.66f, 0.20f}, {0.36f, 0.07f, 0.19f},
+                                       {0.61f, 0.06f, 0.15f}, {0.52f, 0.95f, 0.21f}, {0.10f, 0.97f, 0.15f}, {0.93f, 0.97f, 0.17f},
+                                       {0.64f, 0.42f, 0.13f}, {0.30f, 0.38f, 0.11f}, {0.45f, 0.70f, 0.12f}, {0.87f, 0.52f, 0.10f}};
+    float a4[4];
+    unsigned q, views = items_ink(a4, &q);
+    for (unsigned v = 0; v < views; v++) {
+        float a = a4[v];
+        if (!(a > 0.01f)) continue;
+        float vx = 0, vy = 0, vw = (float)w, vh = (float)h;
+        if (views == 2) vh /= 2, vy = v * vh;
+        else if (views > 2) vw /= 2, vh /= 2, vx = (v & 1) * vw, vy = (v >> 1) * vh;
+        float slide = (1 - a) * vh * 0.12f;
+        for (int i = 0; i < 16; i++) {
+            float r = SPLAT[i][2] * vh, x = vx + SPLAT[i][0] * vw - r, y = vy + SPLAT[i][1] * vh + slide - r, d = 2 * r;
+            const float clip[4] = {(vx - x) / d, (vy - y) / d, (vx + vw - x) / d, (vy + vh - y) / d};
+            float wait = 0.45f * (SPLAT[i][2] - 0.10f) / 0.30f, dry = (1 - a - wait) / (1 - wait);
+            dry = dry < 0 ? 0 : dry > 1 ? 1 : dry * dry * (3 - 2 * dry);
+            if (dry > 0.995f) continue;
+            uint32_t ink = 0x05040800u | (uint32_t)(250 * powf(1 - dry, 1.3f));
+            quad(x, y, d, d, ink, ink, SH_SPLAT, (uint32_t)i, (uint32_t)(dry * 255), clip);
+        }
+    }
+}
+
 /* 5x7 bitmap text at (x, y) with glyph pixel size px; returns the width. */
 static float text(float x, float y, float px, uint32_t rgba_, const char *s) {
     float x0 = x;
@@ -1585,7 +1779,10 @@ static void mrow(float x, float y, float w, float rh, float k, bool sel, const c
     else if (more) arrow(x + w - 84 * k, y + rh * 0.3f, 16 * k, rh * 0.4f, 0xFFFFFFFFu);
 }
 
+static const char *items_page(float x, float y, float w, float h, float k); /* below, with the picture drawing */
 bool menu_is_open(void) { return s_open; }
+/* the online screens over the title let the game run on behind them (their sounds are the game's); every other menu holds it */
+bool menu_runs_behind(void) { return g_onl_menu = s_open && s_page == PAGE_ONLINE && s_ou.at_title; }
 uint64_t menu_blocked(int p) { return p == s_block_pl ? s_block : 0; }
 bool menu_take_fullscreen(void) {
     bool w = s_want_fullscreen;
@@ -1626,10 +1823,18 @@ void menu_draw(int w, int h, float fps, const char *perf) {
         if (label[i]) { labels++; if (i >= 2) label_rows = 2; }
     }
     bool streaks = !s_open && draft_streaks_on();
-    if (!s_open && !g_set.show_fps && !any_label && !streaks) return;
+    bool ink = !s_open && ink_on();
+    const char *onl_banner = s_open ? NULL : onlui_banner(); /* an online session taking the game to the race */
+    int quit_sel = 0;
+    const bool quit_ask = !s_open && onlui_quit_prompt(&quit_sel); /* + in an online race */
+    const bool cover = !s_open && onlui_returning(); /* on the way back to the lobby: the title screen hidden */
+    const bool wipe = !s_open && onl_wipe_on(); /* the checkered flag across the screen as a race starts */
+    const bool ping_on = !s_open && g_set.show_ping && !g_set.show_fps;
+    if (!s_open && !g_set.show_fps && !ping_on && !any_label && !streaks && !ink && !onl_banner && !quit_ask && !cover && !wipe) return;
     menu_font_load();
     if (!begin(w, h, false)) return;
     float k = (float)h / 720.0f;
+    if (ink) ink_draw(w, h);
     if (streaks) draft_streaks(w, h);
 
     for (int i = 0; i < 4; i++) {
@@ -1644,6 +1849,9 @@ void menu_draw(int w, int h, float fps, const char *perf) {
         text(x0, y0, px, 0xFFFFFFFFu, up);
     }
 
+    if (cover) onl_cover(w, h);
+    if (onl_banner || quit_ask) onl_overlay(w, h, onl_banner, quit_ask, quit_sel);
+    if (wipe) onl_wipe(w, h);
     if (g_set.show_fps) {
         char s[32];
         snprintf(s, sizeof s, "%.0f FPS", (double)fps);
@@ -1658,6 +1866,10 @@ void menu_draw(int w, int h, float fps, const char *perf) {
         else if (st.up && st.silent == st.consoles) snprintf(net, sizeof net, SW_PC("WI-FI: %u FOUND", "LAN: %u FOUND"), st.consoles);
         else if (st.up && st.loss_pct >= 0) snprintf(net, sizeof net, SW_PC("WI-FI %u MS (UP TO %u) %d%% LOST", "LAN %u MS (UP TO %u) %d%% LOST"), st.rtt_ms, st.rtt_max_ms, st.loss_pct);
         else if (st.up) snprintf(net, sizeof net, SW_PC("WI-FI %u MS", "LAN %u MS"), st.rtt_ms);
+        int oc = 0;
+        const unsigned oms = net[0] ? 0 : onlui_ping_ms(&oc); /* online party: its link in the same place (Ricky: gone with the frame times on) */
+        if (oc >= 2 && oms) snprintf(net, sizeof net, "ONLINE %u MS, %d CONSOLES", oms, oc);
+        else if (oc >= 2) snprintf(net, sizeof net, "ONLINE: %d CONSOLES", oc);
         float sp = px * 0.6f, lines = (times ? 1.0f : 0.0f) + (net[0] ? 1.0f : 0.0f);
         float bw = text_w(s, px);
         if (times && text_w(perf, sp) > bw) bw = text_w(perf, sp);
@@ -1668,12 +1880,29 @@ void menu_draw(int w, int h, float fps, const char *perf) {
         if (times) text(8 * k + 3 * px, ly, sp, 0xE0E0E0FFu, perf), ly += 7 * sp + 2 * px;
         if (net[0]) text(8 * k + 3 * px, ly, sp, st.loss_pct > 5 || st.rtt_max_ms > 50 ? 0xFFE060FFu : 0xE0E0E0FFu, net);
     }
+    if (ping_on) { /* online only: the link, small, in the top left corner (with the FPS overlay on it is in that box) */
+        int oc = 0;
+        const unsigned oms = onlui_ping_ms(&oc);
+        if (oc >= 2 && oms) {
+            char s[24];
+            snprintf(s, sizeof s, "%u MS", oms);
+            float px = 2 * k;
+            rect(8 * k, 8 * k, text_w(s, px) + 6 * px, 11 * px, 0x000000A0u);
+            text(8 * k + 3 * px, 8 * k + 2 * px, px, oms > 80 ? 0xFFE060FFu : 0x80FF80FFu, s);
+        }
+    }
+    if (s_open && s_page == PAGE_ONLINE) {
+        onl_refresh();
+        onl_draw(w, h);
+        end();
+        return;
+    }
     if (s_open && !s_preview) {
         /* every page in the same box: sized for the longest page (at least 10 rows), except button
          * mapping, whose rows are made narrower to fit */
         int rows = 10;
         for (int p = 0; p < PAGE_COUNT; p++)
-            if (p != PAGE_MAP && p != PAGE_SPECIAL && page_rows(p) > rows) rows = page_rows(p);
+            if (p != PAGE_MAP && p != PAGE_SPECIAL && p != PAGE_ITEMS && page_rows(p) > rows) rows = page_rows(p);
         float pw = 984 * k, top = 100 * k, foot = 56 * k;
         float rh = 58 * k, maxh = (float)h - 40 * k;
         if (top + rh * (float)rows + foot > maxh) rh = (maxh - top - foot) / (float)rows;
@@ -1683,7 +1912,7 @@ void menu_draw(int w, int h, float fps, const char *perf) {
                             : s_page == PAGE_COLOR ? "COLOR" : s_page == PAGE_DEBUG ? "DEBUG"
                             : s_page == PAGE_GFX ? "GRAPHICS" : s_page == PAGE_UPDATE ? "UPDATE"
                             : s_page == PAGE_CTRL ? "CONTROLS" : s_page == PAGE_GAME ? "GAME" : s_page == PAGE_BATTLE ? "SINGLE PLAYER BATTLE" : s_page == PAGE_DRAFT ? "DRAFTING" : s_page == PAGE_CAM ? "CAMERA" : s_page == PAGE_KART ? (ED(camera) == 2 ? "KART FPV" : "DRIVER FPV")
-                            : s_page == PAGE_MODS ? "MODS" : s_page == PAGE_MULTI ? "MULTIPLAYER" : s_page == PAGE_LAN ? "LAN PLAY" : s_page == PAGE_HUD ? "HUD ASSETS" : s_page == PAGE_CHEATS ? "CHEATS" : s_page == PAGE_SPECIAL ? "SPECIAL ITEMS"
+                            : s_page == PAGE_MODS ? "MODS" : s_page == PAGE_ITEMS ? "CHOOSE ITEMS" : s_page == PAGE_MULTI ? "MULTIPLAYER" : s_page == PAGE_LAN ? "LAN PLAY" : s_page == PAGE_HUD ? "HUD ASSETS" : s_page == PAGE_CHEATS ? "CHEATS" : s_page == PAGE_SPECIAL ? "SPECIAL ITEMS"
                             : "OPTIONS";
         char ptitle[48];
         if (s_mpl) { /* players 2-4: their name on every page */
@@ -1792,7 +2021,7 @@ void menu_draw(int w, int h, float fps, const char *perf) {
                    : cur == G_COLOR  ? "A: ADJUST   LEFT/RIGHT: ACCURATE, VIVID, CUSTOM"
                                                  : "B: BACK";
         } else if (s_page == PAGE_MODS) {
-            static const char *labels[MD_COUNT] = {"LEVEL PACK", "LANGUAGE", "STEREO MUSIC", "HD TEXTURES", "EXTRA CHARACTERS", "EXTRA KARTS", "RESTART NOW", "BACK"};
+            static const char *labels[MD_COUNT] = {"LEVEL PACK", "LANGUAGE", "STEREO MUSIC", "HD TEXTURES", "EXTRA CHARACTERS", "EXTRA KARTS", "ITEMS", "TEST ITEM", "RESTART NOW", "BACK"};
             unsigned pick = mods_pick(s_mods_found);
             char mod_value[16], mod_hint[96];
             upper(mod_value, sizeof mod_value, pick ? MODS[pick - 1].key : s_mods_found ? "off" : "none found");
@@ -1805,13 +2034,15 @@ void menu_draw(int w, int h, float fps, const char *perf) {
                                             !hdtex_available() ? "NO PACK" : g_set.hd_textures ? "ON" : "OFF",
                                             !s_chars_found ? "NONE FOUND" : g_set.characters ? "ON" : "OFF",
                                             !s_karts_found ? "NONE FOUND" : g_set.karts ? "ON" : "OFF",
+                                            !s_items_found ? "NONE FOUND" : g_set.items == 2 ? "CUSTOM ONLY" : g_set.items ? "STOCK + CUSTOM" : "STOCK",
+                                            !s_items_found ? "NONE FOUND" : !g_set.items ? "ITEMS OFF" : items_cheat_name(),
                                             NULL, NULL};
-            for (int i = 0; i < MD_COUNT; i++, ry += rh) mrow(x, ROW_Y(i, MD_COUNT), pw, rh, k, s_sel[PAGE_MODS] == i, labels[i], values[i], false);
+            for (int r = 0, n = MD_COUNT - !g_set.test_item; r < n; r++, ry += rh) mrow(x, ROW_Y(r, n), pw, rh, k, s_sel[PAGE_MODS] == r, labels[mods_row(r)], values[mods_row(r)], false);
             char hd_hint[64];
             if (!hdtex_available()) snprintf(hd_hint, sizeof hd_hint, SW_PC("PUT HD-TEXTURES.BIN IN THE MKDD-NX FOLDER", "PUT HD-TEXTURES.BIN IN MODS/HD"));
             else if (!g_set.hd_textures) snprintf(hd_hint, sizeof hd_hint, "COMMUNITY HD TEXTURE PACK");
             else snprintf(hd_hint, sizeof hd_hint, "COMMUNITY HD TEXTURE PACK: %u IN USE", render_hd_in_use());
-            const int s = s_sel[PAGE_MODS];
+            const int s = mods_row(s_sel[PAGE_MODS]);
             hint = s == MD_MOD && !s_mods_found     ? "PUT A MOD IN THE MODS FOLDER (SEE README)"
                    : s == MD_MOD && mods_changed()   ? "CHANGES AFTER A RESTART: SEE RESTART NOW"
                    : s == MD_MOD                     ? mod_hint
@@ -1827,11 +2058,18 @@ void menu_draw(int w, int h, float fps, const char *perf) {
                    : s == MD_CHARS && !s_chars_found ? "PUT CHARACTERS IN MODS/CHARACTERS (SEE README)"
                    : s == MD_CHARS && chars_pending() ? "CHANGES AFTER A RESTART: SEE RESTART NOW"
                    : s == MD_CHARS                   ? "MORE CHARACTERS ON THE CHARACTER SELECT SCREEN"
+                   : s == MD_ITEMS && !s_items_found ? "PUT ITEMS IN MODS/ITEMS (STANDARD GAME ONLY)"
+                   : s == MD_ITEMS && g_set.items == 2 ? "ONLY THE NEW ITEMS IN THE BOXES   A: CHOOSE ITEMS   LEFT/RIGHT: CHANGE"
+                   : s == MD_ITEMS && g_set.items == 1 ? "THE GAME'S ITEMS AND THE NEW ONES   A: CHOOSE ITEMS   LEFT/RIGHT: CHANGE"
+                   : s == MD_ITEMS                   ? "THE GAME'S OWN ITEMS ONLY, FROM THE NEXT RACE"
+                   : s == MD_TEST                    ? "CHEAT: YOU ALWAYS HAVE THIS ITEM, NO BOXES NEEDED. OFF AT NEXT START"
                    : s == MD_KARTS && !s_karts_found ? "PUT KARTS IN MODS/KARTS (SEE README)"
                    : s == MD_KARTS && karts_pending() ? "CHANGES AFTER A RESTART: SEE RESTART NOW"
                    : s == MD_KARTS                   ? "MORE KARTS ON THE KART SCREEN, EACH NEXT TO THE KART IT DRIVES AS"
                    : s == MD_RESTART                 ? restart_hint()
                                                      : "B: BACK";
+        } else if (s_page == PAGE_ITEMS) {
+            hint = items_page(x, y + top, pw, rh * (float)rows, k);
         } else if (s_page == PAGE_MULTI) {
             static const char *labels[MP_COUNT] = {"SPLIT SCREEN", "FULL DETAIL", "LAN PLAY", "BACK"};
             const char *values[MP_COUNT] = {g_set.vsplit ? "SIDE BY SIDE" : "TOP AND BOTTOM", g_set.split_objects ? "ON" : "OFF", g_set.lan ? "ON" : "OFF", NULL};
@@ -2018,8 +2256,8 @@ void menu_draw(int w, int h, float fps, const char *perf) {
                    : at == HU_COINS   ? "THE COINS YOU HOLD, WHEN COINS ARE ON (GAME > COINS)"
                                       : "ON OR OFF";
         } else if (s_page == PAGE_DEBUG) {
-            static const char *labels[D_COUNT] = {"SHOW FPS", "LOGGING", "PROFILER", "GPU TEST", "CLOCKS", "BACK"};
-            const char *values[D_COUNT] = {FPS_NAMES[g_set.show_fps % 3], LOG_NAMES[(unsigned)g_set.logging % LOG_MODES], g_set.profiler ? "ON" : "OFF", g_set.gpu_test ? "ON" : "OFF",
+            static const char *labels[D_COUNT] = {"SHOW FPS", "NET LATENCY", "LOGGING", "PROFILER", "GPU TEST", "CLOCKS", "BACK"};
+            const char *values[D_COUNT] = {FPS_NAMES[g_set.show_fps % 3], g_set.show_ping ? "ON" : "OFF", LOG_NAMES[(unsigned)g_set.logging % LOG_MODES], g_set.profiler ? "ON" : "OFF", g_set.gpu_test ? "ON" : "OFF",
                                            g_set.game_clocks ? "GAME" : "SYSTEM", NULL};
             const int n = shown_rows(PAGE_DEBUG), cur = row_item(PAGE_DEBUG, s_sel[PAGE_DEBUG]);
             for (int r = 0; r < n; r++, ry += rh) {
@@ -2027,6 +2265,7 @@ void menu_draw(int w, int h, float fps, const char *perf) {
                 mrow(x, ROW_Y(r, n), pw, rh, k, s_sel[PAGE_DEBUG] == r, labels[i], values[i], false);
             }
             hint = cur == D_FPS      ? "TIMES: MS PER FRAME OF GAME, GRAPHICS AND RENDER THREADS"
+                   : cur == D_PING   ? "ONLINE PARTY RACES: YOUR PING TO THE HOST, SMALL, IN THE CORNER"
                    : cur == D_LOG    ? SW_PC("DEBUG LOGS ON THE SD CARD, FOR BUG REPORTS", "DEBUG LOGS IN THE LOGS FOLDER, FOR BUG REPORTS")
                    : cur == D_PROF   ? "PERFORMANCE PROFILE FOR BUG REPORTS, FROM THE NEXT START"
                    : cur == D_GPUTEST ? "COMPARES GPU SETTINGS IN RACES. NEEDS LOGGING. NEXT START"
@@ -2544,8 +2783,23 @@ static void tp_sparkle(float cx, float cy, float r, uint32_t c) {
     line(cx, cy - r * 1.4f, cx, cy, r * 0.12f, c0, c), line(cx, cy, cx, cy + r * 1.4f, r * 0.12f, c, c0);
     round_box(cx - r * 0.22f, cy - r * 0.22f, r * 0.44f, r * 0.44f, r * 0.22f, 0xFFFFFFFFu);
 }
-static void tp_cups(int w, float k, unsigned cup, int pick) {
-    float W = (float)w, mid = W / 2, t = (float)s_anim;
+/* the game's cup page: four cups in a row, the picked one in a gold ring; under them a panel with the cup's name, its four
+ * tracks and a picture of each in turn (pick: a line of the list picked, and its picture). The pictures are the caller's. */
+typedef struct {
+    float mid;                /* the page's middle */
+    unsigned cup;
+    const char *name;         /* the cup's */
+    const char *track[4];
+    int pick;                 /* the list's picked line, -1: none */
+    uint32_t top, bot;        /* the panel's colour */
+    float ph;                 /* the panel's height, in the 720-line layout */
+    void (*icon)(int i, float x, float y, float sz, float k);
+    void (*pic)(unsigned cup, unsigned j, float x, float y, float w, float h, float k, uint32_t tint);
+} TpCupPage;
+static void tp_cup_page(const TpCupPage *d, float k) {
+    float mid = d->mid, t = (float)s_anim;
+    const unsigned cup = d->cup;
+    const int pick = d->pick;
     /* the cups */
     float sp = 228 * k, cy = 230 * k, iz = 96 * k, sz = 112 * k;
     for (int i = 0; i < TRICK_CUPS; i++) {
@@ -2559,31 +2813,31 @@ static void tp_cups(int w, float k, unsigned cup, int pick) {
             quad(cx - r2, cy - r2, 2 * r2, 2 * r2, 0xB07A18FFu, 0xFFE68CFFu, SH_ROUND, 0, 0, (const float[4]){r2, 0, 0, 0});
             float r3 = R - 13 * k;
             quad(cx - r3, cy - r3, 2 * r3, 2 * r3, 0x2A0806FFu, 0x5A1A0EFFu, SH_ROUND, 0, 0, (const float[4]){r3, 0, 0, 0});
-            tp_pic(s_tp_tex[i], cx - sz / 2, cy - sz / 2, sz, sz, k, 0xFFFFFFFFu);
+            d->icon(i, cx - sz / 2, cy - sz / 2, sz, k);
             for (int s = 0; s < 4; s++) { /* sparkles round the ring, each twinkling in turn */
                 float a = 2.4f + (float)s * 1.57f + t * 0.004f, tw = 0.35f + 0.65f * fabsf(sinf(t * 0.06f + (float)s * 1.7f));
                 float rr = (s & 1 ? 40 : 28) * k * tw;
                 tp_sparkle(cx + cosf(a) * (R + 4 * k), cy + sinf(a) * (R + 4 * k), rr, 0xFFF4C8FFu);
             }
         } else
-            tp_pic(s_tp_tex[i], cx - iz / 2, cy - iz / 2, iz, iz, k, 0xFFFFFFFFu);
+            d->icon(i, cx - iz / 2, cy - iz / 2, iz, k);
     }
     /* the panel: a dark rim, a gold line, the cup's colour */
-    float px0 = 185 * k, py0 = 332 * k, pw0 = 912 * k, ph0 = 348 * k;
+    float px0 = mid - 455 * k, py0 = 332 * k, pw0 = 912 * k, ph0 = d->ph * k;
     round_box(px0 - 5 * k, py0 - 5 * k, pw0 + 10 * k, ph0 + 10 * k, 12 * k, 0x2A1C08FFu);
     round_box(px0 - 3 * k, py0 - 3 * k, pw0 + 6 * k, ph0 + 6 * k, 10 * k, 0xE0BC64FFu);
     round_box(px0 - 1 * k, py0 - 1 * k, pw0 + 2 * k, ph0 + 2 * k, 9 * k, 0x3A2A10FFu);
-    quad(px0, py0, pw0, ph0, TP_PANEL[cup][0], TP_PANEL[cup][1], SH_ROUND, 0, 0, (const float[4]){8 * k, 0, 0, 0});
+    quad(px0, py0, pw0, ph0, d->top, d->bot, SH_ROUND, 0, 0, (const float[4]){8 * k, 0, 0, 0});
     /* the cup's name, a light line under it */
     float lx = px0 + 30 * k, lw = 410 * k, lmid = lx + lw / 2;
-    tp_text_c(lmid, py0 + 16 * k, 54 * k, lw - 20 * k, TP_CUPN_T, TP_CUPN_B, TRICK_CUP_NAME[cup]);
+    tp_text_c(lmid, py0 + 16 * k, 54 * k, lw - 20 * k, TP_CUPN_T, TP_CUPN_B, d->name);
     line(lx - 10 * k, py0 + 76 * k, lmid, py0 + 76 * k, 3 * k, 0xFFFFFF00u, 0xFFFFFFE0u);
     line(lmid, py0 + 76 * k, lx + lw + 10 * k, py0 + 76 * k, 3 * k, 0xFFFFFFE0u, 0xFFFFFF00u);
     /* the list */
     unsigned shown = pick >= 0 ? (unsigned)pick : (s_anim / 180) % 4;
-    float ly = py0 + 96 * k, row = 60 * k;
+    float ly = py0 + 90 * k, row = fminf(60 * k, (ph0 - 98 * k) / 4);
     float fs = 42 * k; /* one size for the four (the longest fits) */
-    for (int j = 0; j < 4; j++) { float nw = mtext_w(TRICK_TRACK_NAME[cup * 4 + j], 42 * k); if (nw > lw - 10 * k) fs = fminf(fs, 42 * k * (lw - 10 * k) / nw); }
+    for (int j = 0; j < 4; j++) { float nw = mtext_w(d->track[j], 42 * k); if (nw > lw - 10 * k) fs = fminf(fs, 42 * k * (lw - 10 * k) / nw); }
     for (int j = 0; j < 4; j++) {
         float y = ly + (float)j * row;
         if (j == pick) { /* the picked line: a light bar with an arrow at its left */
@@ -2591,20 +2845,30 @@ static void tp_cups(int w, float k, unsigned cup, int pick) {
             round_box(lx - 6 * k, y + 2 * k, lw + 12 * k, row - 4 * k, 12 * k, 0xFFFFFF00u | (uint32_t)(p * 90));
             arrow(lx - 26 * k, y + 12 * k, 24 * k, row - 24 * k, 0xFFF070FFu);
         }
-        tp_text_c(lmid, y + 10 * k + (42 * k - fs) / 2, fs, lw - 10 * k, TP_LIST_T, TP_LIST_B, TRICK_TRACK_NAME[cup * 4 + j]);
+        tp_text_c(lmid, y + (row - 42 * k) / 2 + 1 * k + (42 * k - fs) / 2, fs, lw - 10 * k, TP_LIST_T, TP_LIST_B, d->track[j]);
     }
     /* the picture: each in turn, faded across, in a cream frame */
     float pw = 406 * k, ph = pw * 204 / 288, px = px0 + pw0 - pw - 30 * k, py = py0 + (ph0 - ph) / 2;
     round_box(px - 6 * k, py - 6 * k, pw + 12 * k, ph + 12 * k, 10 * k, 0x3A2A10FFu);
     round_box(px - 4 * k, py - 4 * k, pw + 8 * k, ph + 8 * k, 8 * k, 0xF4E4AEFFu);
-    tp_pic(s_tp_tex[TRICK_CUPS + cup * 4 + shown], px, py, pw, ph, k, 0xFFFFFFFFu);
+    d->pic(cup, shown, px, py, pw, ph, k, 0xFFFFFFFFu);
     if (pick < 0) {
         unsigned ph_t = s_anim % 180;
         if (ph_t >= 160) { /* the next one fades in */
             uint32_t a = (uint32_t)((float)(ph_t - 160) / 20.0f * 255.0f);
-            tp_pic(s_tp_tex[TRICK_CUPS + cup * 4 + (shown + 1) % 4], px, py, pw, ph, k, 0xFFFFFF00u | a);
+            d->pic(cup, (shown + 1) % 4, px, py, pw, ph, k, 0xFFFFFF00u | a);
         }
     }
+}
+static void tp_trick_icon(int i, float x, float y, float sz, float k) { tp_pic(s_tp_tex[i], x, y, sz, sz, k, 0xFFFFFFFFu); }
+static void tp_trick_pic(unsigned cup, unsigned j, float x, float y, float w, float h, float k, uint32_t tint) {
+    tp_pic(s_tp_tex[TRICK_CUPS + cup * 4 + j], x, y, w, h, k, tint);
+}
+static void tp_cups(int w, float k, unsigned cup, int pick) {
+    const TpCupPage d = {(float)w / 2, cup, TRICK_CUP_NAME[cup],
+                         {TRICK_TRACK_NAME[cup * 4], TRICK_TRACK_NAME[cup * 4 + 1], TRICK_TRACK_NAME[cup * 4 + 2], TRICK_TRACK_NAME[cup * 4 + 3]},
+                         pick, TP_PANEL[cup][0], TP_PANEL[cup][1], 348, tp_trick_icon, tp_trick_pic};
+    tp_cup_page(&d, k);
 }
 /* a cup's QUIT? over the pause menu (trick.c cup_pause_pad) */
 static void tp_confirm(int w, int h) {
@@ -2809,6 +3073,41 @@ static void cp_pic_draw(const CpPic *p, float x, float y, float w, float h, uint
     quad(x, y, w, h, tint, tint, SH_IMAGE, 0, 0, par);
     flush();
     s_tex = s_font ? uifont_texture() : 0;
+}
+/* CHOOSE ITEMS: a tile an item (its own icon and name; dark when it is off), then ALL and BACK */
+static const char *items_page(float x, float y, float w, float h, float k) {
+    static CpPic icon[32];
+    const int n = items_found(), count = n + 2, rows = (count + 5) / 6, sel = s_sel[PAGE_ITEMS];
+    const float cw = (w - 32 * k) / 6, ch = h / (float)rows;
+    unsigned all = 0;
+    for (int i = 0; i < n; i++) all |= 1u << items_id(i);
+    for (int c = 0; c < count; c++) {
+        const float cx = x + 16 * k + cw * (float)(c % 6), cy = y + ch * (float)(c / 6);
+        const int id = c < n ? items_id(c) : -1;
+        const bool off = id >= 0 && (g_set.items_off >> id & 1);
+        if (c == sel) round_box(cx + 3 * k, cy + 3 * k, cw - 6 * k, ch - 6 * k, 18 * k, 0x4B8EF8E8u);
+        const char *name = c < n ? items_title(c) : c == n ? (g_set.items_off & all ? "ALL ON" : "ALL OFF") : "BACK";
+        float ts = (c < n ? 21 : 30) * k, tw = mtext_w(name, ts);
+        if (tw > cw - 14 * k) ts *= (cw - 14 * k) / tw, tw = mtext_w(name, ts);
+        if (c < n) {
+            if (id < 32 && !icon[id].tried) {
+                unsigned bn = 0;
+                const unsigned char *b = items_icon(c, &bn);
+                if (b) icon[id] = cp_upload(b, bn);
+                icon[id].tried = true;
+            }
+            float iz = ch - 38 * k;
+            if (iz > cw - 24 * k) iz = cw - 24 * k;
+            if (id < 32 && icon[id].t) cp_pic_draw(&icon[id], cx + (cw - iz) / 2, cy + 7 * k, iz, iz, off ? 0x484E5890u : 0xFFFFFFFFu);
+            if (off) {
+                float os = 34 * k;
+                mtext(cx + (cw - mtext_w("OFF", os)) / 2, cy + 7 * k + (iz - os) / 2, os, C_VAL_T, C_VAL_B, "OFF");
+            }
+            mtext(cx + (cw - tw) / 2, cy + ch - 28 * k, ts, off ? 0x8890A0FFu : C_TITLE_T, off ? 0x687080FFu : C_TITLE_B, name);
+        } else mtext(cx + (cw - tw) / 2, cy + (ch - ts) / 2, ts, c == sel ? C_SEL_T : C_TITLE_T, c == sel ? C_SEL_B : C_TITLE_B, name);
+    }
+    if (sel >= n) return sel == n ? "A: ALL OF THEM AT ONCE" : "B: BACK";
+    return g_set.items_off >> items_id(sel) & 1 ? "OFF. A: TURN IT ON. FROM THE NEXT RACE" : "ON. A: TURN IT OFF. FROM THE NEXT RACE";
 }
 /* a course with no picture: its name on a checkered band */
 static void cp_nopic(float x, float y, float w, float h, float k, const char *name) {
@@ -3252,6 +3551,8 @@ void menu_lan_select(int w, int h) {
     if (g_lsv.fade) rect(0, 0, W, (float)h, (uint32_t)(g_lsv.fade * 255 / LSV_FADE));
     end();
 }
+
+#include "menu_online.inc"
 
 /* ---- start-up screen ---- */
 /* Checkered columns two squares deep at the screen edge and beside the picture, navy and stars

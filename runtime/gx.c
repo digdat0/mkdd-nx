@@ -91,6 +91,9 @@ static struct {
     uint64_t lblock_gen;
     uint32_t lblock_off;
     unsigned movie;        /* frames left in which a movie counts as playing (end_frame) */
+    uint8_t fade;          /* CP 0x01 marker GX_FADE_MARK|alpha: 0 = off; else the draws are blended with this alpha (the Boo ghost) */
+    uint8_t ice;           /* CP 0x01 marker GX_ICE_MARK: the last TEV stage mixes half white into the colour (a kart the Snowball froze) */
+    uint8_t chrome;        /* CP 0x01 marker GX_CHROME_MARK: texcoord 0 is where the surface falls on a mirror ball (the Metal Box) */
     uint32_t hud_zone;     /* CP 0x01 marker (native.c): 1 inside the race HUD's draw, 2 its map, 3 a wipe,
                             * 4-6 a MODERN HUD picture kept in the middle, at the left, at the right edge
                             * (bits 8 and up: its group, MG_*) */
@@ -822,6 +825,7 @@ static uint8_t material(TevState *t) {
     unsigned n = bits(genmode, 10, 4) + 1;
     memset(t, 0, sizeof *t);
     uint8_t maps = 0, uvs = 0;
+    bool ind = bits(genmode, 16, 3) != 0; /* the material has indirect stages */
     for (unsigned s = 0; s < n; s++) {
         uint32_t order = G.bp[0x28 + s / 2] >> (12 * (s & 1));
         uint32_t map = bits(order, 0, 3), tc = bits(order, 3, 3), en = bits(order, 6, 1), chan = bits(order, 7, 3);
@@ -834,10 +838,14 @@ static uint8_t material(TevState *t) {
         uint32_t proj = en && bits(tg, 1, 1) && !bits(tg, 4, 3); /* projected: the shader divides by q */
         t->stages[s][2] = map | (tc << 4) | (en << 7) | (chan << 8) | (proj << 12);
         t->stages[s][3] = kc | (ka << 8);
-        t->ind_cmd[s] = diag_state() ? G.bp[0x10 + s] : 0;
+        t->ind_cmd[s] = ind ? G.bp[0x10 + s] : 0;
     }
-    /* indirect stages: their maps and coordinates are read too (see TevState.ind_n) */
-    bool ind = diag_state();
+    if (G.ice && n) { /* the last stage: half white, half what the kart's lighting gives (a = ONE, b = RASC, c = HALF, d = ZERO) */
+        /* ice 2 (a Snowball in the hand): half white, half the lit texture (b = CPREV), so a white ball is white */
+        t->stages[n - 1][0] = (t->stages[n - 1][0] & 0xC00000u) | 0x80000u | (G.ice == 2 ? 0xC0DFu : 0xCADFu);
+    }
+    /* indirect stages: their maps and coordinates are read too (see TevState.ind_n). Recorded whenever the material has some (the
+     * renderers draw them through the specialised shaders), not only for the diagnostics */
     t->ind_n = ind ? bits(genmode, 16, 3) : 0;
     t->ind_ref = ind ? G.bp[0x27] : 0;
     t->ind_ss[0] = ind ? G.bp[0x25] : 0;
@@ -876,6 +884,12 @@ static uint8_t material(TevState *t) {
     t->pipe[1] = blend_reg;
     t->pipe[2] = bits(G.bp[0x00], 14, 2); /* cull: 0 none, 1 back, 2 front (hardware encoding) */
     t->pipe[3] = bits(G.bp[0x43], 0, 3) | bits(G.bp[0x42], 0, 9) << 8; /* EFB pixel format, constant dst alpha */
+    if (G.fade) { /* source alpha over what is there; the shader sets the alpha to the fade (pipe[3] bits 24-31) */
+        blend_reg = 1u | 8u | (5u << 5) | (4u << 8);
+        t->pipe[1] = blend_reg;
+        t->pipe[3] = (t->pipe[3] & 0xFFFFFFu) | (uint32_t)G.fade << 24;
+    }
+    if (G.chrome) blend_reg = (blend_reg & ~0x801u) | 8u, t->pipe[1] = blend_reg; /* the mod's material is the star's, half see-through: metal is solid */
     bool blending = (blend_reg & 1) || bits(blend_reg, 11, 1);
     t->blend = blending || !(zmode & 1) ? BLEND_SORTED : BLEND_OPAQUE;
     return uvs;
@@ -902,7 +916,7 @@ static uint64_t tev_key(const TevState *t) {
     h = hash_words(h, t->fog, sizeof t->fog);
     h = hash_words(h, t->fog_color, sizeof t->fog_color);
     h = hash_words(h, t->textures, sizeof t->textures);
-    if (diag_state()) h = hash_words(h, &t->ind_n, sizeof t->ind_n + sizeof t->ind_ref + sizeof t->ind_ss + sizeof t->ind_mtx + sizeof t->ind_cmd);
+    if (t->ind_n) h = hash_words(h, &t->ind_n, sizeof t->ind_n + sizeof t->ind_ref + sizeof t->ind_ss + sizeof t->ind_mtx + sizeof t->ind_cmd);
     return hash_words(h, &t->blend, sizeof t->blend);
 }
 
@@ -1305,6 +1319,7 @@ static uint32_t build_record(const DrawSetup *S) {
         if (!(S->uv_src & (1u << i))) continue;
         uint32_t *t = w + 32 + 28 * i;
         t[0] = G.xf_reg[0x40 + i];
+        if (G.chrome && !i) t[0] = (t[0] & ~0xFFEu) | 4u; /* the vertex shader reads the register: from the position, all three axes */
         t[1] = G.xf_reg[0x50 + i];
         t[2] = S->gens[i].dual;
         memcpy(t + 4, S->tex_mtx[i], 48);
@@ -1366,6 +1381,20 @@ static void draw_setup(DrawSetup *S, const VtxFormat *f, uint8_t uv_src) {
         }
         uint32_t idx = i < 4 ? bits(G.cp[0x30], 6 + 6 * i, 6) : bits(G.cp[0x40], 6 * (i - 4), 6);
         xf_block_dep(idx * 4, S->tex_mtx[i]);
+    }
+    if (G.chrome && (uv_src & 1)) {
+        /* by position: a box's corners point every way, so each face sweeps over part of the ball (its normals would
+         * give a face one flat colour). The model is about 39 units, standing on its origin */
+        unsigned at = G.cp[0x30] & 0x3F;
+        float m[12];
+        xf_block_dep(at * 4, m);
+        S->gens[0] = (TexGen){.row = 0};
+        for (int k = 0; k < 2; k++) {
+            float len = sqrtf(m[4 * k] * m[4 * k] + m[4 * k + 1] * m[4 * k + 1] + m[4 * k + 2] * m[4 * k + 2]);
+            float s = len > 1e-12f ? (k ? -0.0145f : 0.0145f) / len : 0;
+            float *o = S->tex_mtx[0] + 4 * k;
+            o[0] = s * m[4 * k], o[1] = s * m[4 * k + 1], o[2] = s * m[4 * k + 2], o[3] = 0.5f - 18.4f * o[1];
+        }
     }
     for (int i = 0; i < 6; i++) S->pr[i] = u2f(G.xf_reg[0x20 + i]);
     S->ortho = G.xf_reg[0x26] != 0;
@@ -2597,7 +2626,10 @@ static size_t exec(const uint8_t *d, size_t len, unsigned depth) {
             uint32_t reg = c[1];
             if (reg == 0x01) { /* not a hardware register: port marker */
                 uint32_t v = be32(c + 2);
-                if (v != HUD_ZONE_MIRROR) G.hud_zone = v;
+                if ((v >> 8) == GX_FADE_MARK) { G.fade = (uint8_t)v; G.state_gen++; }
+                else if ((v >> 8) == GX_ICE_MARK) { G.ice = (uint8_t)v; G.state_gen++; }
+                else if ((v >> 8) == GX_CHROME_MARK) { G.chrome = (uint8_t)v; G.state_gen++; }
+                else if (v != HUD_ZONE_MIRROR) G.hud_zone = v;
                 else if (g_hud_mirror && G.frame) G.frame->mirror = 1;
                 break;
             }

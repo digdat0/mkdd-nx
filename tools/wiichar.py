@@ -645,10 +645,11 @@ def bbox_add(bb, p):
     return bb
 
 
-def build(model, skel, wii_tex, notes, what, flat=False):
+def build(model, skel, wii_tex, notes, what, flat=False, one_piece=False):
     """model (MDL0) on skel -> Built; notes get what was changed or left out. flat (tools/wiitrack.py): every
     vertex on joint 0 in world space (its bone's transform applied): J3D culls a joint by its own bounding box
-    and only joint 0 gets one (a course's parts on other bones vanished)"""
+    and only joint 0 gets one (a course's parts on other bones vanished). one_piece (tools/itempack.py, with flat):
+    weighted vertices too, so that nothing needs more than one matrix (the game draws a shell with one)"""
     out = Built()
     wii = {j.name: j for j in model.bones}
     names = skel.names
@@ -717,6 +718,9 @@ def build(model, skel, wii_tex, notes, what, flat=False):
             raise ConvertError(f"{what}: weighted matrix {mid} has no weight")
         mix_of[mid] = (mul(frame, [[v / total for v in row] for row in blend]),
                        tuple(sorted((ji, wt / total) for ji, wt in env.items() if wt > 0)))
+    if one_piece:  # in the rest pose, on joint 0 like the rest
+        joint_of.update({mid: (0, fix) for mid, (fix, _) in mix_of.items()})
+        mix_of = {}
     used = sorted({joint_of[m][0] for m in joint_of})
     envs = sorted({e for _, e in mix_of.values()})
     out.drw = [(0, j) for j in used] + [(1, k) for k in range(len(envs))]  # J3D's way: the rigid ones first

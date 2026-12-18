@@ -13,6 +13,7 @@ typedef struct {
     int ultra;         /* PC: the widescreen's shape, 0 16:9, 1 21:9, 2 32:9 (the Switch is always 16:9) */
     int sharpen;       /* PC: SHARPEN on the picture as it goes to the screen: 0 off, 1 low, 2 medium, 3 high */
     int ssaa;          /* PC: ANTI-ALIASING with AUTO resolution, supersampling: 0 off, 1 2x (1.5x a side), 2 4x (2x a side) */
+    bool show_ping;    /* online: a small ping readout in the corner (Debug > Net Latency) */
     int show_fps;      /* 0 off, 1 FPS, 2 FPS + frame times (GAME / GX / RENDER ms) */
     int rumble;        /* 0 off, 1 low, 2 high */
     bool unlock_all;   /* every character, kart, cup and mode, this session only (never saved) */
@@ -42,6 +43,9 @@ typedef struct {
     int cam_dist;      /* CAMERA DISTANCE: the chase camera's, 0-4 very close / close / regular (the game's) / far / very far */
     int logging;       /* 0 disabled, 1 game, 2 game + audio, 3 audio, 4 game + battle AI */
     bool hd_textures;  /* use the HD texture file (HD_FILE) when there is one */
+    int items;         /* ITEMS: 0 the game's, 1 the game's and mods/items', 2 mods/items' only; from the next race */
+    int test_item;
+    unsigned items_off; /* CHOOSE ITEMS: a bit per custom item switched off */
     bool characters;   /* EXTRA CHARACTERS: load mods/characters (character packs), from the next start */
     bool karts;        /* EXTRA KARTS: load mods/karts, from the next start */
     bool audio;        /* STEREO MUSIC: MKDD Plus plays the streams in mods/audio, from the next start */
@@ -123,6 +127,7 @@ void player_set(int p, PlayerSet *out);
 void camera_apply(void);
 /* The menu (or a button capture) is on screen: the game is paused meanwhile. */
 bool menu_is_open(void);
+bool menu_runs_behind(void); /* the online screens: the game runs on behind them */
 /* Player chose CONTROLLERS: returns true once, the caller shows the system controller screen. */
 bool menu_take_controllers(void);
 bool menu_take_peer(void); /* LAN PEER picked: show the keyboard */
@@ -156,6 +161,7 @@ void menu_set_mods(unsigned found, unsigned running);
 void menu_set_chars(bool found, bool running);
 /* At start-up: whether mods/karts holds karts and whether they were loaded. */
 void menu_set_karts(bool found, bool running);
+void menu_set_items(bool found); /* mods/items: an item to add was there */
 /* At start-up: whether mods/audio holds streams and whether this session plays them. */
 void menu_set_audio(bool found, bool running);
 /* Mod n (mods_pick) is MKDD Plus, the only one mods/audio's streams belong to: the Retro Track

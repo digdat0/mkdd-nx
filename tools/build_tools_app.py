@@ -35,7 +35,7 @@ def main():
     extra = ["--paths", a.zstd_from] if a.zstd_from else []
     ver = WORK / "tools_version.txt"  # the updater's own version (tools/tools_update.py)
     ver.write_text(tools_update.version())
-    hidden = ["charpack", "wiichar", "wiikart", "wiibatch", "bcolib", "lib.libbol", "lib.rarc", "lib.yaz0", "lib.vectors", "route_editor", "coin_editor", "battle_routes", "build_from_iso", "nrobuild", "runpy", "langpack", "rvz", "zstandard", "hdtex_gui", "hdtex_pack", "ui_theme", "tools_update"]
+    hidden = ["charpack", "wiichar", "wiikart", "wiibatch", "itempack", "itemgui", "bcolib", "lib.libbol", "lib.rarc", "lib.yaz0", "lib.vectors", "route_editor", "coin_editor", "battle_routes", "build_from_iso", "nrobuild", "runpy", "langpack", "rvz", "zstandard", "hdtex_gui", "hdtex_pack", "ui_theme", "tools_update"]
     # optional imports of Pillow and the standard library the tools never use (numpy alone was ~30 MB)
     unused = ["numpy", "clr", "clr_loader", "pythonnet", "pyreadline3", "pydoc", "pydoc_data", "unittest", "doctest"]
     pyi_app.build("MKDD-NX Tools", "MKDD-NX-Tools", ROOT / "tools" / "mkddnx_tools.py", WORK, "io.github.digdat0.mkddnx.tools",

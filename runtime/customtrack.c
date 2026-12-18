@@ -26,6 +26,7 @@
 #include <strings.h>
 #include <sys/stat.h>
 #include "customtrack.h"
+#include "online_ui.h"
 #include "plat.h"
 #include "rt.h"
 #include "../switch/ui_font.h"
@@ -137,7 +138,14 @@ static void upper(char *s) {
     while (o > s && o[-1] == ' ') o--;
     *o = 0;
 }
-static void add_track(const char *dir, const char *ini) {
+/* a name in a folder listing (read once), any case */
+static const char *listed(char **names, int n, const char *want) {
+    for (int i = 0; i < n; i++)
+        if (!strcasecmp(names[i], want)) return names[i];
+    return NULL;
+}
+/* the folder of one track: names is what is in it (read once: a folder read a time per file took boot seconds) */
+static void add_track(const char *dir, const char *ini, char **names, int nn) {
     char name[64] = "", rep[64] = "", au[48] = "", p[260];
     ini_val(ini, "trackname", name, sizeof name);
     ini_val(ini, "replaces", rep, sizeof rep);
@@ -168,10 +176,12 @@ static void add_track(const char *dir, const char *ini) {
     snprintf(t->author, sizeof t->author, "%s", au);
     upper(t->name), upper(t->author);
     t->slot = (uint8_t)slot;
-    t->mp = find_ci(dir, "track_mp.arc", p, sizeof p);
-    t->lap = find_ci(dir, "lap_music_normal.ast", p, sizeof p);
-    t->fast = find_ci(dir, "lap_music_fast.ast", p, sizeof p);
-    if (find_ci(dir, "minimap.json", p, sizeof p)) {
+    t->mp = listed(names, nn, "track_mp.arc") != NULL;
+    t->lap = listed(names, nn, "lap_music_normal.ast") != NULL;
+    t->fast = listed(names, nn, "lap_music_fast.ast") != NULL;
+    const char *mm = listed(names, nn, "minimap.json");
+    if (mm) {
+        snprintf(p, sizeof p, "%s/%s", dir, mm);
         FILE *f = fopen(p, "rb");
         char text[1024];
         size_t got = f ? fread(text, 1, sizeof text - 1, f) : 0;
@@ -186,33 +196,38 @@ static void add_track(const char *dir, const char *ini) {
     s_n++;
 }
 static void scan(const char *dir, int depth) {
-    char ini[260], arc[260];
-    if (find_ci(dir, "trackinfo.ini", ini, sizeof ini) && find_ci(dir, "track.arc", arc, sizeof arc)) {
-        add_track(dir, ini);
-        return;
-    }
-    if (depth >= 5) return;
+    /* the folder is read once: a track's files, or the folders to go into */
     DIR *d = opendir(dir);
     if (!d) return;
-    char **subs = NULL;
-    int ns = 0, cs = 0;
+    char **names = NULL;
+    int nn = 0, cn = 0;
     for (struct dirent *e; (e = readdir(d));) {
-        if (e->d_name[0] == '.') continue;
-        char p[260];
-        snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
-        struct stat st;
-        if (stat(p, &st) || !S_ISDIR(st.st_mode)) continue;
-        if (ns == cs) {
-            char **n = realloc(subs, (size_t)(cs = cs ? cs * 2 : 16) * sizeof *n);
+        if (nn == cn) {
+            char **n = realloc(names, (size_t)(cn = cn ? cn * 2 : 32) * sizeof *n);
             if (!n) break;
-            subs = n;
+            names = n;
         }
-        if (!(subs[ns] = strdup(p))) break;
-        ns++;
+        if (!(names[nn] = strdup(e->d_name))) break;
+        nn++;
     }
     closedir(d);
-    for (int i = 0; i < ns; i++) scan(subs[i], depth + 1), free(subs[i]);
-    free(subs);
+    const char *ini = listed(names, nn, "trackinfo.ini");
+    if (ini && listed(names, nn, "track.arc")) {
+        char ip[260];
+        snprintf(ip, sizeof ip, "%s/%s", dir, ini);
+        add_track(dir, ip, names, nn);
+    } else if (depth < 5) {
+        for (int i = 0; i < nn; i++) {
+            if (names[i][0] == '.') continue;
+            char p[260];
+            struct stat st;
+            snprintf(p, sizeof p, "%s/%s", dir, names[i]);
+            if (stat(p, &st) || !S_ISDIR(st.st_mode)) continue;
+            scan(p, depth + 1);
+        }
+    }
+    for (int i = 0; i < nn; i++) free(names[i]);
+    free(names);
 }
 static int by_name(const void *a, const void *b) {
     const CTrack *x = a, *y = b;
@@ -715,6 +730,11 @@ static bool course_fits(Ctx *c, uint8_t *M, int code) {
 uint64_t i_loadCourseData__6ResMgrF9ECourseIDQ26ResMgr11CourseOrder(Ctx *c, uint8_t *M, ARGS) {
     UNUSED_ARGS;
     uint32_t id = (uint32_t)a0;
+    if (g_onl_battle >= 0 && id >= 0x34 && id <= 0x3b && id != ONL_ARENA_ID[g_onl_battle % ONL_ARENAS]) { /* an online battle: the lobby's arena */
+        rt_log("tracks: online battle: arena 0x%x asked, loading 0x%x", (unsigned)id, ONL_ARENA_ID[g_onl_battle % ONL_ARENAS]);
+        id = ONL_ARENA_ID[g_onl_battle % ONL_ARENAS];
+        ctx_set_gpr(c, 3, id);
+    }
     int code = plan(c, M, id);
     if (code >= 0 && code < s_n && !course_fits(c, M, code)) code = CT_NONE; /* (the course asked for) */
     if (code >= 0 && code < s_n) {

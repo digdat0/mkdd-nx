@@ -169,9 +169,13 @@ static float s_rp[RD_MAX][2];  /* x, z */
 static int16_t s_rnext[RD_MAX]; /* the point after each (-1: none) */
 static int s_rn, s_rcur = -1, s_rstill, s_rback, s_rlog;
 static bool s_rmoved;
+static float s_rturn = 1; /* target behind (|a| near 180): keep turning one way, no flip-flop */
+/* each kart's own route state (the leavers' karts of an online race are driven too): swapped into the statics above for a call */
+static struct { int cur, still, back; bool moved; float turn, px, pz; bool have; } s_kst[8];
 
 void padrec_course(uint32_t bol) {
-    s_rn = 0, s_rcur = -1, s_rstill = s_rback = 0, s_rmoved = false;
+    s_rn = 0, s_rcur = -1, s_rstill = s_rback = 0, s_rmoved = false, s_rturn = 1;
+    for (int i = 0; i < 8; i++) s_kst[i].cur = -1, s_kst[i].still = s_kst[i].back = 0, s_kst[i].moved = false, s_kst[i].turn = 1, s_kst[i].have = false;
     const char *e = getenv("MKDD_PADROUTE");
     if ((e && e[0] == '0') || (bol & 0xFE000000u) != 0x80000000u) return;
     uint32_t n = (uint32_t)m_read_be(bol + 0x1a, 2), at = bol + (uint32_t)m_read_be(bol + 0x44, 4);
@@ -245,7 +249,6 @@ static bool route_drive(PrIn *in, float x, float z, float mx, float mz, float fx
     if (ml < 10.0f) mx = fx, mz = fz, ml = sqrtf(mx * mx + mz * mz);
     float dx = s_rp[t][0] - x, dz = s_rp[t][1] - z;
     float a = ml > 1e-3f ? atan2f(mx * dz - mz * dx, mx * dx + mz * dz) * 57.29578f : 0;
-    static float s_rturn = 1; /* target behind (|a| near 180): keep turning one way, no flip-flop */
     if (fabsf(a) > 150.0f) a = 180.0f * s_rturn; else if (fabsf(a) > 1.0f) s_rturn = a > 0 ? 1.0f : -1.0f;
     float s = PR_SIGN * PR_GAIN * a;
     if (s_rback) s = -s; /* reversing: the stick turns the other way */
@@ -260,6 +263,32 @@ static bool route_drive(PrIn *in, float x, float z, float mx, float mz, float fx
         rt_log("route trace %u: pos %.0f %.0f mv %.1f %.1f face %.2f %.2f tgt %d (%.0f %.0f) a %.1f sx %d back %d", s_frame, x, z, mx, mz, fx, fz, t, s_rp[t][0], s_rp[t][1], a, in->sx, s_rback);
     if (s_frame % 300 == 0 && s_rlog++ < 200)
         rt_log("padplay route: frame %u: point %d, target %d (%.0f units), speed %.0f%s", s_frame, s_rcur, t, sqrtf(dx * dx + dz * dz), speed, s_rback ? ", backing up" : "");
+    return true;
+}
+
+/* Test driver for the online race (online_game.c MKDD_ONLINE_BOT): kart `kart` follows the course's route like the computers' karts do, and
+ * presses L (the item button) now and then, so a race runs to its finish without a person (a lap, an item, a finish line). */
+volatile bool g_route_bot;
+bool padrec_bot(PadStatus *p, uint32_t r13, int kart, uint32_t frame, bool finish) {
+    uint32_t kc = (uint32_t)m_read_be(r13 - 0x4e98, 4);
+    if ((kc & 0xFE000000u) != 0x80000000u) return false;
+    uint32_t body = (uint32_t)m_read_be(kc + 0xa0 + 4u * (uint32_t)kart, 4);
+    if ((body & 0xFE000000u) != 0x80000000u) return false;
+    uint32_t w[4] = {(uint32_t)m_read_be(body + 0x11c, 4), (uint32_t)m_read_be(body + 0x13c, 4), (uint32_t)m_read_be(body + 0x118, 4), (uint32_t)m_read_be(body + 0x138, 4)};
+    float x, z, fx, fz;
+    memcpy(&x, &w[0], 4), memcpy(&z, &w[1], 4), memcpy(&fx, &w[2], 4), memcpy(&fz, &w[3], 4);
+    if (!isfinite(x) || !isfinite(z) || !isfinite(fx) || !isfinite(fz)) return false;
+    const int ki = kart & 7;
+    PrIn in = {0};
+    s_frame = frame;
+    s_rcur = s_kst[ki].cur, s_rstill = s_kst[ki].still, s_rback = s_kst[ki].back, s_rmoved = s_kst[ki].moved, s_rturn = s_kst[ki].turn;
+    bool ok = s_kst[ki].have && route_drive(&in, x, z, x - s_kst[ki].px, z - s_kst[ki].pz, fx, fz);
+    s_kst[ki].cur = s_rcur, s_kst[ki].still = s_rstill, s_kst[ki].back = s_rback, s_kst[ki].moved = s_rmoved, s_kst[ki].turn = s_rturn;
+    s_kst[ki].px = x, s_kst[ki].pz = z, s_kst[ki].have = true;
+    if (!ok) return false;
+    p->button = (uint16_t)((p->button & ~(PAD_A | PAD_B | PAD_TRIGGER_L | PAD_TRIGGER_R)) | (in.button & (PAD_A | PAD_B)) | (frame % 97 < 3 ? PAD_TRIGGER_L : 0));
+    if (finish && frame % 60 == 0) p->button &= (uint16_t)~PAD_A; /* the finish: A taps (a held one is no press), so the results menu gets one */
+    p->stick_x = in.sx, p->stick_y = 0;
     return true;
 }
 
@@ -335,7 +364,9 @@ void padrec_frame(PadStatus *p0, uint32_t scene, bool race, uint32_t r13) {
         } else {
             if (s_rec[s_pos].hasp && kpos) follow(kx, kz);
             const PrRec *r = &s_rec[s_pos];
-            in = r->in, drive = r->hasp;
+            static int all = -1; /* MKDD_PADROUTE=1: the route steers plain lines in races too (a test's buttons, no recorded line) */
+            if (all < 0) all = getenv("MKDD_PADROUTE") && getenv("MKDD_PADROUTE")[0] == '1';
+            in = r->in, drive = r->hasp || all;
             if (r->hasp && kpos && s_phave) {
                 /* steer toward the recorded line PR_LOOK entries on: the angle between the kart's motion
                  * (its facing when slow: stopped against something) and the way there */
@@ -356,6 +387,11 @@ void padrec_frame(PadStatus *p0, uint32_t scene, bool race, uint32_t r13) {
     }
     if (kpos && s_phave && drive) route_drive(&in, kx, kz, kx - s_px, kz - s_pz, kfx, kfz);
     if (kpos) s_px = kx, s_pz = kz, s_phave = true;
+    { /* test aid: a press the replay hands to the game, the first 60 of a run (a press that does nothing in a menu: was it given?) */
+        static unsigned said; static uint16_t last;
+        if (in.button != last && in.button && said < 60) said++, rt_log("padplay: frame %u gives buttons %x, stick %d %d (scene key %x)", s_frame, in.button, in.sx, in.sy, key);
+        last = in.button;
+    }
     p0->button = in.button;
     p0->stick_x = in.sx, p0->stick_y = in.sy, p0->substick_x = in.cx, p0->substick_y = in.cy;
     p0->trigger_l = in.tl, p0->trigger_r = in.tr;

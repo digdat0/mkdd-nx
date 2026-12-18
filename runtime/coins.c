@@ -154,7 +154,7 @@ static bool load_layout(Ctx *c, uint8_t *M) {
     static const char *const DIRS[] = {"mods/coins", "coins"};
     char path[48], line[128];
     FILE *f = NULL;
-    for (int d = 0; d < 2 && !f; d++) {
+    for (int d = 0; d < 2 && !f && !g_onl_rules; d++) { /* (online: the course's own layout, the same on every console) */
         snprintf(path, sizeof path, "%s/%02x_%08x.txt", DIRS[d], (unsigned)s_id, (unsigned)s_hash);
         f = fopen(path, "r");
     }
@@ -386,6 +386,15 @@ static void kart_speed(Ctx *c, uint8_t *M, int k, uint32_t b) {
         s_wrote[k][i] = base * mul;
         stfn(c, M, b + 0x3f0 + 4 * i, &s_wrote[k][i], 1);
     }
+}
+
+/* the surface attribute under p (CrsGround +0x4c), 0xff when there is no course or no ground near p
+ * (in the air): the Penguin Suit reads it for sand, grass and water */
+uint32_t coins_surface(Ctx *c, uint8_t *M, const float *p) {
+    float h, w;
+    uint32_t a = 0xff;
+    if (!ground_at(c, M, p, &h, &a, &w)) return 0xff;
+    return a;
 }
 
 /* a guest call on a frame of its own (the hooked function's stack left alone) */

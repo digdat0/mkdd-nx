@@ -11,12 +11,14 @@ state while the others are shown:
     Wii Batch     tools/wiibatch.py              many Mario Kart Wii drivers and karts at once
     Battle Routes tools/route_editor.py          the routes the computer karts drive in battles
     Coins         tools/coin_editor.py           the coins on each race course
+    Items         tools/itemgui.py               item mods -> mods/items
     Languages     tools/langpack.py              a PAL disc's French, German, Italian, Spanish, a Japanese disc's Japanese -> mods/lang
 
     py -3 tools/mkddnx_tools.py                  the window (from source)
     MKDD-NX-Tools --cli ...                      tools/charpack.py's command line
     MKDD-NX-Tools --convert PACK OUT             tools/hdtex_app/hdtex_gui.py's headless check
     MKDD-NX-Tools --languages DISC OUT           tools/langpack.py's command line
+    MKDD-NX-Tools --items OUT PATH...            tools/itempack.py's command line
 
 Closing the window asks each open tool first (unsaved routes, a conversion running). Packaged as
 one .exe / .dmg by tools/build_tools_app.py. The colours are tools/ui_theme.py's.
@@ -50,6 +52,8 @@ TOOLS = [
     ("Batch WiiMK (beta)", "Wii Batch", "Convert many Mario Kart Wii drivers and karts (.szs files or folders of mods) at "
      "once: a list like the Characters page's, with a preview of each, written as characters and extra karts.",
      "Wii-Characters", "wiibatch", ""),
+    ("Convert Items (beta)", "Items", "Turn the Double Dash item mods and the Mario Kart Wii mod Item Fever into extra items: "
+     "drop the folders, look them over, export.", "", "items", "\ue7b8"),
     ("Battle Routes", "Battle Routes", "Edit the routes the computer karts drive in single player battles, on the game's "
      "arena maps.", "Route-Editor", "routes", ""),
     ("Coins", "Coins", "Place the coins on each race course (GAME > COINS), on the game's course maps, or start from the "
@@ -80,6 +84,9 @@ def make_tool(kind, frame):
     if kind == "wiibatch":
         import wiibatch
         return wiibatch.gui(frame)
+    if kind == "items":
+        import itemgui
+        return itemgui.gui(frame)
     if kind == "langs":
         import langpack
         return langpack.gui(frame)
@@ -321,6 +328,9 @@ def main():
     if len(sys.argv) == 4 and sys.argv[1] == "--languages":
         import langpack
         sys.exit(langpack.main(sys.argv[2:]))
+    if len(sys.argv) >= 4 and sys.argv[1] == "--items":
+        import itempack
+        sys.exit(itempack.main(sys.argv[2:]))
     if len(sys.argv) == 4 and sys.argv[1] == "--convert":
         import hdtex_gui
         hdtex_gui.main()

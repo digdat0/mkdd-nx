@@ -166,6 +166,15 @@ void machine_watch_code(void) {
 #include "lansel_patch.h"
 #include "lansel_rtgp.h"
 #include "lansel_view.h"
+
+/* A mod's main.dol as its makers ship it (what a patched disc holds), as the SHA-1 MODS lists it: the table's
+ * hashes are of the DOL with the LAN selection applied (boot does that), so the disc's own needs this mapping.
+ * Used to recognise a mod at install time; a hash with no selection patch maps to itself. */
+const char *mod_dol_listed(const char *disc_sha) {
+    for (size_t r = 0; r < sizeof LANSEL_RTGP_DOLS / sizeof *LANSEL_RTGP_DOLS; r++)
+        if (!strcmp(disc_sha, LANSEL_RTGP_DOLS[r].disc)) return LANSEL_RTGP_DOLS[r].patched;
+    return disc_sha;
+}
 typedef struct { uint32_t addr, word; } LanselWord;
 static uint8_t *lansel_apply(uint8_t *dol, uint32_t *dol_size, uint32_t off[18], uint32_t addr[18], uint32_t size[18],
                              const LanselWord *words, size_t nwords, const uint8_t *sec, uint32_t n, uint32_t sec_addr,

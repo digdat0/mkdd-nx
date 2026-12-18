@@ -14,6 +14,7 @@
 #include "rt.h"
 #include "trick.h"
 #include "trickfx.h"
+#include "items.h"
 /* A trick battle (a balloon battle, g_trick_comp): no balloon is lost (KartChecker +0x8e, the time
  * before the next can go, kept up), and when the clock runs out (g_trick_ended, native.c) the battle
  * ends ranked by the points: the most keeps its balloons, the others lose theirs (+0x90 0, +0x8c the
@@ -612,6 +613,7 @@ void trick_pick_pad(Ctx *c, uint8_t *M, PadStatus p[4]) {
         else g_trick_cup = 0, g_tp_page = 1;
         s_cup_next = s_cup_done = false;
         rt_log("trick picker: open (page %u)", g_tp_page);
+        if (g_onl_arena >= 0) g_trick_cup = 0, g_tp_page = 0, tp_go(c, M, g_onl_arena); /* online: the lobby's track (its cups are the lobby's) */
     }
     g_tp_t++;
     uint16_t held;
@@ -887,6 +889,13 @@ static uint32_t tk_pad(Ctx *c, uint8_t *M, uint32_t kart, bool *human) {
     *human = false;
     for (int r = 0; r < 2 && ram_ptr(ctrl); r++) {
         uint32_t pad = ld32(c, M, ctrl + 0x20 + 4 * r + 8 * kart);
+        uint32_t extra;
+        uint16_t held;
+        if (online_rider(pad, &extra, &held)) { /* an online race: the rider's own buttons, whichever console it is on */
+            bits |= (extra >> 1 & 15) | (extra & 1 ? TRICK_JUMP : 0) | (held & PAD_TRIGGER_L ? TRICK_L : 0) | (held & PAD_TRIGGER_R ? TRICK_R : 0) | (extra >> 5 & 1 ? TRICK_SIG : 0);
+            *human = true;
+            continue;
+        }
         uint32_t port = ram_ptr(pad) ? ld32(c, M, pad + 0xac) : 4;
         if (port >= 4) continue;
         uint16_t b = g_pad_buttons[port];
@@ -899,9 +908,13 @@ static uint32_t tk_pad(Ctx *c, uint8_t *M, uint32_t kart, bool *human) {
 /* a computer's buttons for the jump: one plan picked once tricks are possible (a hold for one or two
  * turns, as many as the jump looks long enough for; a special; a rider trick or pose; the signature
  * when its meter is full), and a catch at the landing now and then */
+static uint32_t s_tk_rng = 0x2545F491u;
+/* each battle's start (battle.c): online, from the race's seed, so every console's computers pick the same tricks */
+void trick_cpu_seed(uint32_t seed) { if (seed) s_tk_rng = seed; }
 static uint32_t tk_cpu(Trick *t, uint32_t kart, bool ground, bool up, float h, float land) {
-    static uint32_t rng = 0x2545F491u;
+    uint32_t rng = s_tk_rng;
     rng ^= rng << 13, rng ^= rng >> 17, rng ^= rng << 5;
+    s_tk_rng = rng;
     uint32_t r = rng + kart * 2654435761u;
     if (ground) { t->cp_plan = 0; return 0; }
     if (!up) return 0;
@@ -1224,6 +1237,9 @@ static bool tk_step(Ctx *c, uint8_t *M, uint32_t body) {
     bool human;
     uint32_t pad = tk_pad(c, M, kart, &human);
     if (g_trick_comp && (!human || (kart == 0 && tk_auto()))) pad = tk_cpu(t, kart, ground, up || t->upjump, h > rise ? h : rise, land);
+    static bool tossed[8]; /* (edge log: the regression check in tools/items_test.ps1 looks for it after a Thunder Cloud strike) */
+    if ((ld32(c, M, body + 0x574) & 0x00080000u) != 0 != tossed[kart & 7]) tossed[kart & 7] = !tossed[kart & 7], rt_log("trick: kart %u %s", kart, tossed[kart & 7] ? "is thrown about: jump, tricks and rear view off" : "is back in control");
+    if (ld32(c, M, body + 0x574) & 0x00080000u) pad = 0, t->gbuf = 0; /* thrown about by a hit (the spin lasts about 1.3 s): no jump, trick or rider pose from the pad (Ricky, 2026-12-15) */
     uint32_t press = pad & ~t->pad_was, rel = t->pad_was & ~pad;
     t->pad_was = pad;
     bool wipes = g_tricks == 2 || g_trick_comp; /* bails spin out, sketchy landings cost speed */
@@ -1532,6 +1548,9 @@ uint64_t i_FUN_802d3c60(Ctx *c, uint8_t *M, ARGS) {
     bool rider = s_rd_on, wipe = s_tk_wipe;
     if (on) s_tk_body = body, fp_cams_turn(c, M, body, s_tk_a);
     ctx_call_orig(c, g_native_addr[NAT_FUN_802d3c60]);
+    /* after the game's step, never before: it calls into the game (the Feather's landing boost), which leaves other
+     * values in the argument registers, and the step then ran on a garbage kart and wrote over the game's code */
+    if (ram_ptr(body)) items_kart(c, M, body);
     uint32_t kart = ram_ptr(body) ? mld(c, M, body + 0x5b3, 1) : 8;
     if (rider && kart < 8) tk_rider(c, M, body, &g_tk[kart]);
     else if ((g_tricks || g_trick_comp) && kart < 8 && g_tk[kart].body == body) tk_rider_rest(c, M, body, &g_tk[kart], on);

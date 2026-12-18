@@ -902,6 +902,12 @@ static void battle_test_step(PadStatus *s) {
 }
 static void update_pads(void) {
     input_poll();
+    { /* test (MKDD_FRAMEDUMP_EVERY=n): the F9 frame dump every n frames (at most 40), for looking at what a course's materials do */
+        static int every = -1;
+        static uint32_t fr, shots;
+        if (every < 0) { const char *e = getenv("MKDD_FRAMEDUMP_EVERY"); every = e ? atoi(e) : 0; }
+        if (every > 0 && ++fr % (uint32_t)every == 0 && shots < 40) shots++, diag_dump();
+    }
     static bool bt_loaded;
     if (!bt_loaded) bt_loaded = true, battle_test_load();
     /* players: each controller's number (the first free one when it connected, or the launcher's
@@ -1064,6 +1070,8 @@ static void update_pads(void) {
         pad_set(p, &s);
     }
     if (g_padplay) jump = (jump & ~1u) | (g_jump_held & 1u), trick = (trick & ~(15u | 1u << TRICK_SIG_BIT)) | (g_trick_pad & (15u | 1u << TRICK_SIG_BIT)); /* padrec.c's */
+    g_jump_phys = jump, g_trick_phys = trick; /* the real controllers', for online play to send */
+    jump = (jump & ~g_onl_jump_mask) | g_onl_jump, trick = (trick & ~g_onl_trick_mask) | g_onl_trick; /* an online race: the network's */
     g_jump_held = jump;
     g_trick_pad = trick;
     g_cam_reset = cam_reset;
@@ -1308,7 +1316,8 @@ int main(int argc, char **argv) {
         update_pads();
         if (s_quit) break;
         bool paused = menu_is_open();
-        g_pad_hold = paused && !g_lan_play;
+        bool behind = menu_runs_behind(); /* (every loop: it also clears g_onl_menu once the online screens close) */
+        g_pad_hold = paused && !g_lan_play && !behind;
         rumble_update(paused);
         if (menu_take_peer()) menu_open(SW_EXE("LAN PEER: SET IT IN THE LAUNCHER (HOLD SHIFT AT START)", "LAN PEER: SET LAN_PEER IN CONFIG/SETTINGS.INI"));
         (void)menu_take_controllers(); /* (no controller screen on Windows) */
@@ -1332,9 +1341,9 @@ int main(int argc, char **argv) {
         g_hud_mirror = g_set.hud_style == 2 && !(g_set.hud_hide & HUD_MIRROR);
         g_speed_kmh = g_set.speed_kmh;
         g_vsplit = g_set.vsplit;
-        g_split_objects = g_lan_play ? 0 : g_set.split_objects;
-        g_any_kart = g_lan_play ? 0 : g_set.any_kart;
-        g_laps = g_lan_play ? 0 : (uint32_t)g_set.laps;
+        g_split_objects = g_lan_play || g_onl_rules ? 0 : g_set.split_objects;
+        g_any_kart = g_lan_play || g_onl_rules ? 0 : g_set.any_kart;
+        g_laps = g_lan_play ? 0 : g_onl_rules ? g_onl_laps : (uint32_t)g_set.laps;
         cheats_apply();
         camera_apply(); /* each player's CAMERA (menu.c) */
         g_fp_up = (float)g_set.drv_up, g_fp_fwd = (float)g_set.drv_forward;

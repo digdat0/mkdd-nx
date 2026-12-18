@@ -79,6 +79,20 @@ bool driver_top(Ctx *c, uint8_t *M, uint32_t d, float out[5]);
 void fp_cams_turn(Ctx *c, uint8_t *M, uint32_t body, const float r[12]);
 /* battle.c: once a frame, from the race camera (FUN_802b6bd4) */
 void bai_tick(Ctx *c, uint8_t *M);
+/* items.c: custom items */
+uint64_t i_createModel__10ItemObjMgrFP12JKRSolidHeapUl(Ctx *c, uint8_t *M, ARGS);
+uint64_t i_SlotItem__14ItemShuffleMgrFiUc(Ctx *c, uint8_t *M, ARGS);
+uint64_t i_equipItemToKart__10ItemObjMgrFiiUcbUc(Ctx *c, uint8_t *M, ARGS);
+uint64_t i_resetObject__7ItemObjFv(Ctx *c, uint8_t *M, ARGS);
+uint64_t i_setStateDisappear__7ItemObjFb(Ctx *c, uint8_t *M, ARGS);
+uint64_t i_chkColWallDisappear__11ItemGTurtleFv(Ctx *c, uint8_t *M, ARGS);
+uint64_t i_setStateRelease__7ItemObjFb(Ctx *c, uint8_t *M, ARGS);
+uint64_t i_MakeMashDash__8KartGameFv(Ctx *c, uint8_t *M, ARGS);
+uint64_t i_IsHitKart__7ItemObjFiRCQ29JGeometry8TVec3_f_f(Ctx *c, uint8_t *M, ARGS);
+uint64_t i_IsHitKart__8ItemBombFiRCQ29JGeometry8TVec3_f_f(Ctx *c, uint8_t *M, ARGS);
+uint64_t i_simpleDraw__7ItemObjFUlPA4_fUl(Ctx *c, uint8_t *M, ARGS);
+uint64_t i_drawSimpleModel__10ItemObjMgrFUlQ210ItemObjMgr23eDrawSimplModelItemTypeiP8LightObj(Ctx *c, uint8_t *M, ARGS);
+uint64_t i_setLayoutData__6Race2DFv(Ctx *c, uint8_t *M, ARGS);
 /* trick.c: Trick Style's battle (bai_tick's time up, battle.c's TRICKS row and the mode page) */
 void trick_battle_tick(Ctx *c, uint8_t *M, uint32_t rm, int karts);
 void trick_comp_set(Ctx *c, uint8_t *M, bool on);
@@ -110,5 +124,8 @@ uint64_t i_mode_init__9SceneMenuFv(Ctx *c, uint8_t *M, ARGS);
 uint64_t i_mode__9SceneMenuFv(Ctx *c, uint8_t *M, ARGS);
 uint64_t i_mode_end__9SceneMenuFv(Ctx *c, uint8_t *M, ARGS);
 uint64_t i_setRaceData__9SceneMenuFv(Ctx *c, uint8_t *M, ARGS);
+uint64_t i_getPadData__6PadMgrFUcQ26PadMgr12KartPadInputP11KartPadData(Ctx *c, uint8_t *M, ARGS); /* online_game.c */
+uint64_t i_titleMenu__10SceneTitleFv(Ctx *c, uint8_t *M, ARGS); /* online_game.c */
+uint64_t i_calc__10SceneTitleFv(Ctx *c, uint8_t *M, ARGS);      /* online_game.c */
 uint64_t i_getCharSel__9SceneMenuFRiRi(Ctx *c, uint8_t *M, ARGS);
 uint64_t i_FUN_801f1cf4(Ctx *c, uint8_t *M, ARGS);

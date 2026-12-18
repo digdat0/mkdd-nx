@@ -18,6 +18,7 @@ volatile int g_plat_nthreads;
 #include <switch.h>
 /* The threads started here (NULL once they returned), paused at exit (plat_pause_threads). */
 static Thread *s_threads[128];
+static const char *s_tnames[128];
 static int s_nthreads;
 /* plat_pause_threads: 1 while threads started here end themselves at their next wait (t_slot:
  * their s_threads entry, -1 on threads not started here, which carry on) */
@@ -122,6 +123,7 @@ static void *thread_main(void *p) {
         s_stacks[slot].mem = self->stack_mem;
         s_stacks[slot].size = self->stack_sz;
         s_stacks[slot].mirror = self->stack_mirror;
+        s_tnames[slot] = s.name;
         __atomic_store_n(&s_threads[slot], self, __ATOMIC_RELEASE);
     }
     if (s.core >= 0) svcSetThreadCoreMask(CUR_THREAD_HANDLE, s.core, 1u << s.core);
@@ -363,6 +365,76 @@ void plat_net_down(void) {
     pmutex_lock(&s_net_lock);
     if (s_net_users > 0 && --s_net_users == 0) socketExit();
     pmutex_unlock(&s_net_lock);
+}
+
+/* ---- the hang recorder ----
+ * 2026-12-14: leaving an online lobby froze the console and every log stopped with it (the log's own thread
+ * has the lowest priority), so nothing said where. This thread stays above the others and records it. */
+volatile uint32_t g_plat_main_beat;
+static Handle s_main_handle;
+static char s_hang_path[256];
+
+static bool readable(uint64_t a) {
+    MemoryInfo mi;
+    u32 pi;
+    return !(a & 7) && R_SUCCEEDED(svcQueryMemory(&mi, &pi, a)) && (mi.perm & Perm_R) && a + 16 <= mi.addr + mi.size;
+}
+/* one thread's place: stopped, its registers and the callers by the frame chain, let go; nothing that locks
+ * in between (the stopped thread may hold the lock) */
+static void hang_dump(char *out, size_t cap, size_t *len, const char *name, Handle h) {
+    if (*len + 512 >= cap) return;
+    Result rc = svcSetThreadActivity(h, ThreadActivity_Paused);
+    if (R_FAILED(rc)) { *len += (size_t)snprintf(out + *len, cap - *len, "  %s: not paused (%#x)\n", name, rc); return; }
+    static ThreadContext c;
+    rc = svcGetThreadContext3(&c, h);
+    uint64_t at[10];
+    int n = 0;
+    if (R_SUCCEEDED(rc)) {
+        at[n++] = c.pc.x, at[n++] = c.lr;
+        for (uint64_t fp = c.fp; n < 10 && readable(fp);) {
+            const uint64_t *f = (const uint64_t *)(uintptr_t)fp;
+            at[n++] = f[1];
+            if (f[0] <= fp) break;
+            fp = f[0];
+        }
+    }
+    svcSetThreadActivity(h, ThreadActivity_Runnable);
+    *len += (size_t)snprintf(out + *len, cap - *len, "  %s:", name);
+    for (int i = 0; i < n && *len + 24 < cap; i++) *len += (size_t)snprintf(out + *len, cap - *len, " %llx", (unsigned long long)at[i]);
+    *len += (size_t)snprintf(out + *len, cap - *len, n ? "\n" : " no registers (%#x)\n", rc);
+}
+
+static void hang_watch(void *arg) {
+    (void)arg;
+    static char out[24 << 10];
+    uint32_t last = g_plat_main_beat;
+    int stalled = 0, reports = 0;
+    for (;;) {
+        plat_sleep_ns(1000000000ull); /* (ends itself at exit, as the other threads do) */
+        if (g_plat_main_beat != last) { last = g_plat_main_beat, stalled = 0; continue; }
+        if (++stalled != 4 || reports >= 3) continue;
+        reports++;
+        size_t len = (size_t)snprintf(out, sizeof out, "build %s %s: the main loop stopped for 4 s at beat %u, uptime %.3f\nanchor plat_hang_watch_start %llx\n",
+                                      __DATE__, __TIME__, last, (double)plat_now_ns() / 1e9, (unsigned long long)(uintptr_t)&plat_hang_watch_start);
+        for (int sample = 0; sample < 3; sample++) { /* three looks: a loop moves, a wait does not */
+            if (len + 64 < sizeof out) len += (size_t)snprintf(out + len, sizeof out - len, "sample %d\n", sample + 1);
+            hang_dump(out, sizeof out, &len, "main", s_main_handle);
+            int count = __atomic_load_n(&s_nthreads, __ATOMIC_ACQUIRE);
+            for (int i = 0; i < count && i < 128; i++) {
+                Thread *t = __atomic_load_n(&s_threads[i], __ATOMIC_ACQUIRE);
+                if (t && i != t_slot) hang_dump(out, sizeof out, &len, s_tnames[i] ? s_tnames[i] : "?", t->handle);
+            }
+            plat_sleep_ns(100000000ull);
+        }
+        FILE *f = fopen(s_hang_path, "a");
+        if (f) fwrite(out, 1, len < sizeof out ? len : sizeof out - 1, f), fclose(f);
+    }
+}
+
+void plat_hang_watch_start(const char *path) {
+    snprintf(s_hang_path, sizeof s_hang_path, "%s", path);
+    s_main_handle = threadGetCurHandle();
+    pthread_start("mkdd-hang", hang_watch, NULL, 32u << 10, 2, -0x10); /* (0x3B - 0x10: above the game's threads) */
 }
 
 /* At exit, after plat_pause_threads: the sockets' transfer memory locks ~2 MB of heap, which the

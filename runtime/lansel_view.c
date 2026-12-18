@@ -54,6 +54,8 @@ static void pictures(void) {
     for (int i = 0; i < LSV_KARTS; i++) g_lsv.icon_kart[i] = res ? mem1((uint32_t)m_read_be(res + 0xE8 + 4u * KART_ID[i], 4)) : 0;
 }
 
+void lsv_load_pictures(void) { pictures(); } /* (the online screen draws the same icons) */
+
 /* the console player i sits at, and how many players that console has */
 static uint32_t console_of(uint32_t e, int i, int *count) {
     uint32_t mask = (uint32_t)m_read_be(e + 0x14, 1);

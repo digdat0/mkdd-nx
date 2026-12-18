@@ -567,6 +567,9 @@ static void raise_vi(uint64_t now) {
  * refresh, each game frame is shown once (the game runs 0.1% fast on a 60 Hz screen). The timer's
  * retrace stays as the fallback, 1.5 periods after the last host one (a minimised window). */
 void sched_vi_host(void) {
+    /* The loading screens swap before sched_init: a retrace timed on the unstarted clock (the PC's
+     * uptime) would put the timer's next one hours ahead, and the game would hang at boot. */
+    if (!s_start_ns) return;
     pmutex_lock(&s_lock);
     uint64_t now = sched_timebase();
     if (now - s_last_vi_tb > VI_PERIOD / 2) {

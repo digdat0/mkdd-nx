@@ -922,6 +922,8 @@ static void update_pads(void) {
         if (s_mpt.on) mp_test_step(&s);
         pad_set(p, &s);
     }
+    g_jump_phys = jump, g_trick_phys = trick; /* the real controllers', for online play to send */
+    jump = (jump & ~g_onl_jump_mask) | g_onl_jump, trick = (trick & ~g_onl_trick_mask) | g_onl_trick; /* an online race: the network's */
     g_jump_held = jump;
     g_trick_pad = trick;
     g_cam_reset = cam_reset;
@@ -1221,6 +1223,7 @@ int main(int argc, char **argv) {
     pthread_start("game", game_thread, NULL, 32u << 20, 1, 0);
     screen("BOOTING", NULL, 0.6f);
 
+    plat_hang_watch_start(LOG_DIR "/hang.txt");
     bool boost = true; /* until the first game frame */
     unsigned frames = 0;
     u64 stat_tick = armGetSystemTick();
@@ -1231,6 +1234,7 @@ int main(int argc, char **argv) {
     char perf[96] = "";
     uint64_t pf_idle = g_guest_idle_ns, pf_gx = g_gx_busy_ns, pf_main = 0, pf_loops = 0;
     while (appletMainLoop()) {
+        g_plat_main_beat++;
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
             if (ev.type == SDL_QUIT) goto out;
@@ -1251,7 +1255,8 @@ int main(int argc, char **argv) {
         /* Wi-Fi mode: the game runs on behind the menu (its pads neutral, update_pads), or this
          * console stops sending its frames and the others give up after ~20 s */
         bool paused = menu_is_open();
-        g_pad_hold = paused && !g_lan_play;
+        bool behind = menu_runs_behind(); /* (every loop: it also clears g_onl_menu once the online screens close) */
+        g_pad_hold = paused && !g_lan_play && !behind;
         rumble_update(paused);
         if (menu_take_peer()) {
             /* LAN PEER: the other console's address, "a.b.c.d" or "a.b.c.d:port"; empty: none */
@@ -1314,9 +1319,9 @@ int main(int argc, char **argv) {
         g_hud_mirror = g_set.hud_style == 2 && !(g_set.hud_hide & HUD_MIRROR);
         g_speed_kmh = g_set.speed_kmh;
         g_vsplit = g_set.vsplit;
-        g_split_objects = g_lan_play ? 0 : g_set.split_objects;
-        g_any_kart = g_lan_play ? 0 : g_set.any_kart; /* LAN play: the game's own (rt.h) */
-        g_laps = g_lan_play ? 0 : (uint32_t)g_set.laps;
+        g_split_objects = g_lan_play || g_onl_rules ? 0 : g_set.split_objects;
+        g_any_kart = g_lan_play || g_onl_rules ? 0 : g_set.any_kart; /* LAN play: the game's own (rt.h) */
+        g_laps = g_lan_play ? 0 : g_onl_rules ? g_onl_laps : (uint32_t)g_set.laps;
         cheats_apply();
         camera_apply(); /* each player's CAMERA (menu.c) */
         g_fp_up = (float)g_set.drv_up, g_fp_fwd = (float)g_set.drv_forward;
