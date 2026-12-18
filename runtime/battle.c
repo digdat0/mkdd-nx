@@ -72,27 +72,44 @@ static bool s_route_cpus;
  * game's own objects again. */
 volatile uint32_t g_split_objects;
 #define SOLO_MAX 256
+/* An object the course has twice, a single player copy (bit 0 only) and a split screen copy (bit 1 only, its
+ * cheaper stand-in: Bowser's statue's fire in Bowser's Castle), would be there twice with the single player
+ * one added: the split screen copies of an ID added here are left out (presence 0) instead. */
 static uint32_t s_solo_bol, s_solo_hash, s_solo_n, s_solo_at[SOLO_MAX];
+static uint8_t s_solo_was[SOLO_MAX], s_solo_now[SOLO_MAX];
 static void solo_objects(Ctx *c, uint8_t *M, uint32_t bol, uint32_t hash, int players) {
     if (s_solo_bol == bol && s_solo_hash == hash)
         for (uint32_t i = 0; i < s_solo_n; i++)
-            if (mld(c, M, s_solo_at[i], 1) == 3) mst(c, M, s_solo_at[i], 1, 1);
+            if (mld(c, M, s_solo_at[i], 1) == s_solo_now[i]) mst(c, M, s_solo_at[i], 1, s_solo_was[i]);
     s_solo_bol = 0, s_solo_n = 0;
     if (!g_split_objects || players < 2) return;
     uint32_t n = ld16(c, M, bol + 0x1e), off = ld32(c, M, bol + 0x54);
     if (!n || n > 4096 || !off || off > 0x200000 || !ram_ptr(bol + off) || !ram_ptr(bol + off + 0x40 * n - 1)) return;
-    uint32_t added = 0;
+    uint32_t added = 0, dropped = 0;
     for (uint32_t i = 0; i < n && s_solo_n < SOLO_MAX; i++) {
         uint32_t o = bol + off + 0x40 * i, pr = (uint32_t)mld(c, M, o + 0x2d, 1);
         if (pr != 1) continue;
         rt_log("split objects: object %u (id %#x) at %.0f %.0f %.0f, single player only: placed in split screen too", i,
                ld16(c, M, o + 0x24), (double)ldf(c, M, o), (double)ldf(c, M, o + 4), (double)ldf(c, M, o + 8));
         mst(c, M, o + 0x2d, 1, 3);
-        s_solo_at[s_solo_n++] = o + 0x2d;
+        s_solo_at[s_solo_n] = o + 0x2d, s_solo_was[s_solo_n] = 1, s_solo_now[s_solo_n++] = 3;
         added++;
     }
+    for (uint32_t i = 0; i < n && s_solo_n < SOLO_MAX; i++) {
+        uint32_t o = bol + off + 0x40 * i, id = ld16(c, M, o + 0x24);
+        if (mld(c, M, o + 0x2d, 1) != 2) continue;
+        bool twin = false;
+        for (uint32_t k = 0; k < s_solo_n && !twin; k++)
+            twin = s_solo_now[k] == 3 && ld16(c, M, s_solo_at[k] - 0x2d + 0x24) == id;
+        if (!twin) continue;
+        rt_log("split objects: object %u (id %#x) at %.0f %.0f %.0f, split screen only: left out for its single player copy", i, id,
+               (double)ldf(c, M, o), (double)ldf(c, M, o + 4), (double)ldf(c, M, o + 8));
+        mst(c, M, o + 0x2d, 1, 0);
+        s_solo_at[s_solo_n] = o + 0x2d, s_solo_was[s_solo_n] = 2, s_solo_now[s_solo_n++] = 0;
+        dropped++;
+    }
     if (s_solo_n) s_solo_bol = bol, s_solo_hash = hash;
-    rt_log("split objects: %u players, %u of the course's %u objects added", players, added, n);
+    rt_log("split objects: %u players, %u of the course's %u objects added, %u split screen copies left out", players, added, n, dropped);
 }
 /* A kart's start in a battle is the BOL's with its number as ID (+0x25), and the game reads through
  * what it finds, so an arena needs one for every kart (the game's, Plus's and RTGP's have 8). One
