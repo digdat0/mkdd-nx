@@ -14,6 +14,7 @@
 #include <string.h>
 #include "gx.h"
 #include "rt.h"
+extern float g_aspect_scale; /* camera.c (native.h): the widescreen aspect over 4:3 */
 
 #define MAX_FRAME_VERTS 2000000u
 #define MAX_BATCHES 8192u
@@ -1411,6 +1412,14 @@ static void draw_setup(DrawSetup *S, const VtxFormat *f, uint8_t uv_src) {
      * so the GPU does the perspective divide and frustum clipping. */
     S->ax = vp_xs / efb_w * 2; S->bx = (vp_xo - xoff) / efb_w * 2 - 1;
     S->ay = -vp_ys / efb_h * 2; S->by = 1 - (vp_yo - yoff) / efb_h * 2;
+    /* The widescreen HUD outside races (menus): a 3D view drawn with a screen offset (BP 0x59) other than the
+     * usual 342 keeps its place over the 4:3 middle's 2D. The character select draws player 1's preview with
+     * x offset 418 (player 2's with 342): the offset moves the view 76 EFB units left, which the wide picture
+     * stretched by the aspect scale, so P1's characters and kart sat about a sixth of their box left of it.
+     * That move is narrowed back by the aspect scale; the view's own place and size are left as they are.
+     * Races (their split views fill the wide screen) are left alone. */
+    if (!S->ortho && xoff != 342.0f && g_hud_wide && g_aspect_scale > 1.0f && !(g_racing_ns && plat_now_ns() - g_racing_ns < 1000000000ull))
+        S->bx += (xoff - 342.0f) / efb_w * 2 * (1.0f - 1.0f / g_aspect_scale);
     if (!f->pnmtx && !S->gpu) {
         unsigned i = G.cp[0x30] & 0x3F;
         memcpy(S->fixed_mt, matrices(i), sizeof S->fixed_mt);
