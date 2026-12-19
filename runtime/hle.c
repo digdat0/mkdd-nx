@@ -513,6 +513,44 @@ static void watch_flow(uint16_t buttons) {
            v[7] ? " (reset combo held)" : "");
 }
 
+/* SKIP INTRO (g_skip_intro): the boot hurried to the title. LogoApp (r13 - 0x56b8, the current app AppMgr
+ * r13 - 0x5670) steps through its states (+0x14, frame count +0x18: 0 a 10 frame wait, 5 the Nintendo logo
+ * 90 frames, 7 the next screen 90, 9 the progressive scan question up to 630, 11 / 12 the progressive
+ * switch 100 / 120): its counts are run out, leaving its fades and its checks (progressive scan, memory
+ * card), and its loading (controlLoading: the title's and menu's scenes, then ResMgr::loadKeepData).
+ * MovieApp (app 12, AppMgr's current id r13 - 0x5680) comes next and is kept: it waits for the keep data
+ * (archive 2, its state +0x14 0, frame count s16 +0x1a: at least 180 frames), which the menus' character
+ * models come from (going to the title without it left the character select without drivers). Its count is
+ * run out (the wait for the archive stays), Lakitu's scene (state 1) is passed by, and the opening movie
+ * (state 2) is ended with START as a player would (boot_press: PADRead's port 1 START every other frame).
+ * Runs once a frame from PADRead until the title shows. */
+volatile uint32_t g_skip_intro;
+static bool boot_press;
+static void boot_skip(void) {
+    static bool done;
+    static unsigned frame;
+    boot_press = false;
+    if (done || !g_skip_intro) return;
+    const uint32_t r13 = 0x803D1420u;
+    if (m_read_be(W_SCENE, 4) == 0) { done = true; rt_log("boot: at the title"); return; } /* the title showing (SequenceApp exists from the start) */
+    uint32_t logo = (uint32_t)m_read_be(r13 - 0x56b8, 4), cur = (uint32_t)m_read_be(r13 - 0x5670, 4), id = (uint32_t)m_read_be(r13 - 0x5680, 4);
+    if ((cur & 0xFE000000u) != 0x80000000u) return;
+    uint32_t st = (uint32_t)m_read_be(cur + 0x14, 4);
+    static uint32_t told[3] = {~0u, ~0u, ~0u};
+    uint32_t now[3] = {cur, id, st};
+    if (memcmp(now, told, sizeof now)) memcpy(told, now, sizeof now), rt_log("boot: app %d (%#x), state %d", (int)id, cur, (int)st);
+    if (cur == logo) {
+        static const int32_t end[14] = {10, -1, -1, -1, -1, 0x5a, -1, 0x5a, -1, 0x276, -1, 100, 120, -1};
+        int32_t n = (int32_t)m_read_be(logo + 0x18, 4);
+        if (st < 14 && end[st] >= 0 && n < end[st]) m_write_be(logo + 0x18, 4, (uint32_t)end[st]);
+    } else if (id == 12) { /* MovieApp */
+        int16_t n = (int16_t)m_read_be(cur + 0x1a, 2);
+        if (st == 0 && n < 0xb4) m_write_be(cur + 0x1a, 2, 0xb4);
+        else if (st == 1) m_write_be(cur + 0x1a, 2, 0), m_write_be(cur + 0x14, 4, 2);
+        else if (st == 2) boot_press = (++frame & 2) != 0;
+    }
+}
+
 /* Scene load watchdog: recovers instead of hanging. SequenceApp::ready marks a scene as loading
  * (+0x38) and queues loadTask on the low-priority task (System::mspLoTask); loadTask clears the
  * mark and sets the scene's bit in +0x3c when done. If the request is lost, the mark stays, ready()
@@ -745,6 +783,8 @@ bool rt_hle(Ctx *c, uint32_t addr) {
         trick_guide_pad(c, c->ram, p);
         trick_pick_pad(c, c->ram, p); /* the trick track picker over the stage page, a cup on to its next round (trick.c) */
         ct_pick_pad(c, c->ram, p); /* CUSTOM's pages: single course or cup, the courses, the cups (ctpick.c) */
+        boot_skip();
+        if (boot_press) p[0].button |= 0x1000; /* START: the boot's opening movie ended (boot_skip) */
         trick_battle_pad(c, c->ram, &p[0].button); /* a trick battle: its type page and the pause's CHANGE BATTLE passed by, no balloons, the TRICK STYLE banner, the results' buttons (battle.c) */
         for (uint32_t i = 0; i < 4; i++) {
             uint32_t o = dst + 12 * i;
