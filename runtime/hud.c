@@ -70,6 +70,27 @@ static bool hud_hidden(Ctx *c, uint8_t *M, uint32_t pane) {
     uint32_t k = hud_piece(c, M, pane, &player) & s_hud_hide;
     return k && (k != HUD_TIME || s_hud_racing >> player & 1); /* the timer: back once that player finishes */
 }
+/* The classic HUD's timer, any number of players: its word TIME and digits (tags "time" + the player,
+ * p1_race.blo time17 the word) move together, but the widescreen HUD (gx.c) puts each picture on the side
+ * of its own middle. At the finish the game brings the timer to the middle of the screen: the word fell in
+ * the left third and went to the screen's left edge, the digits stayed in the middle. So each player's
+ * timer goes to the side of its whole width (layout units) the frame before, as one piece. */
+static float s_tg_now[4][2], s_tg_last[4][2]; /* by player: x0, x1 (x0 > x1: none) */
+static void timer_frame_start(void) {
+    memcpy(s_tg_last, s_tg_now, sizeof s_tg_now);
+    for (int p = 0; p < 4; p++) s_tg_now[p][0] = 1e30f, s_tg_now[p][1] = -1e30f;
+}
+/* the marker for a picture of a player's timer (0: not one, or its width not known yet) */
+static uint32_t timer_zone(const char *t, const float m[12], float w) {
+    if (strncmp(t, "time", 4) || t[4] < '1' || t[4] > '4') return 0;
+    int p = t[4] - '1';
+    float x0 = m[3], x1 = m[3] + m[0] * w;
+    if (x1 < x0) { float k = x0; x0 = x1; x1 = k; }
+    if (isfinite(x0) && isfinite(x1)) s_tg_now[p][0] = fminf(s_tg_now[p][0], x0), s_tg_now[p][1] = fmaxf(s_tg_now[p][1], x1);
+    if (!(s_tg_last[p][0] <= s_tg_last[p][1])) return 0;
+    float mid = 0.5f * (s_tg_last[p][0] + s_tg_last[p][1]);
+    return mid < 304.0f * 0.8f ? 5 : mid > 304.0f * 1.2f ? 6 : 4; /* gx.c's +-0.2 of the half width */
+}
 /* The race timer comes back once the player's kart has finished, for the finish and its times:
  * RaceMgr +0x38 RaceInfo (+0x114 + 2 * view: s16 target kart of each view), +0x48 KartChecker
  * *[8] (+0x29 mRaceEnd, isGoal). Not known: treated as finished, the timer shows. */
@@ -147,6 +168,7 @@ static void race_hud_call(Ctx *c, uint8_t *M, uint32_t fn, uint32_t self, uint32
     s_mirror_ask = s_pill_todo && g_hud_mirror;
     if (zone == 1) s_pill_last = s_pill_seen, s_pill_seen = 0;
     if (zone == 1) coin_frame_start(c, M, n);
+    if (zone == 1) timer_frame_start();
     if (n >= 3 && ld16(c, M, 0x803B145Cu + 0x1e) == 3) g_split3_vi = g_vi_count + 1; /* gx.c: three players (gRaceInfo +0x1e), the fourth screen's frame */
     if (one && zone == 1 && g_speed_kmh) hud_kmh(c, M, self);
     /* Bob-omb Blast's stars (+0xb10: x, y of 4 places in each of 3 sets, 0x20 a set): p1_race.blo, which never had
@@ -1884,6 +1906,12 @@ uint64_t i_drawK2D__10K2DPictureFffffb(Ctx *c, uint8_t *M, ARGS) {
             mtx = sp + 0x30; /* 48 bytes, under the 0x80 frame's end */
             stfn(c, M, mtx, mm, 12);
         }
+        if (z == 1 && g_hud_wide) { /* back in the game's layout (a player finished): a timer as one piece */
+            char tag[9];
+            pane_tag(c, M, self, tag);
+            uint32_t tz = timer_zone(tag, mm, w);
+            if (tz) z = tz;
+        }
         if (s_zone_now != z) hud_zone(s_zone_now = z);
     } else {
         uint32_t z = s_hud_zone;
@@ -1911,6 +1939,14 @@ uint64_t i_drawK2D__10K2DPictureFffffb(Ctx *c, uint8_t *M, ARGS) {
             if (!strncmp(tag, "slot1", 5) || !strncmp(tag, "itm1", 4)) z = 5; /* gx.c: zone 4 + side 1 */
         }
         if (s_trick_hud && trick_item_place(c, M, self, mtx, sp + 0x30, w, h, &z)) mtx = sp + 0x30;
+        if (!vs && z == 1 && g_hud_wide) { /* the classic HUD placed by position: a timer as one piece */
+            char tag[9];
+            float m[12];
+            pane_tag(c, M, self, tag);
+            ldfn(c, M, mtx, m, 12);
+            uint32_t tz = timer_zone(tag, m, w);
+            if (tz) z = tz;
+        }
         if (s_zone_now != z) hud_zone(s_zone_now = z);
     }
     if (s_hud_logging && s_hud_zone) {
