@@ -321,6 +321,7 @@ static bool mini_turbo(Ctx *c, int id, uint32_t addr) {
  * g_jump_power upward on its velocity (+0x260, y +0x264; gravity takes about 12-18 a frame). */
 volatile uint32_t g_jump_held;
 volatile float g_jump_power;
+volatile uint32_t g_jump_rider_only;
 static bool jump(Ctx *c, uint32_t addr) {
     static bool was[8];
     uint8_t *M = c->ram;
@@ -331,7 +332,10 @@ static bool jump(Ctx *c, uint32_t addr) {
     if (!body || !IS_RAM(body) || !is_player(c, M, body)) return true;
     uint32_t kart = (uint32_t)mld(c, M, body + 0x5b3, 1) & 7, ctrl = (uint32_t)mld(c, M, ctx_gpr(c, 13) - 0x4e98, 4);
     bool held = false;
+    uint32_t pad0 = ctrl && IS_RAM(ctrl) ? (uint32_t)mld(c, M, ctrl + 0x20 + 8 * kart, 4) : 0, pad1 = ctrl && IS_RAM(ctrl) ? (uint32_t)mld(c, M, ctrl + 0x24 + 8 * kart, 4) : 0;
+    bool two = pad1 && IS_RAM(pad1) && pad1 != pad0 && mld(c, M, pad1 + 0xac, 4) < 4 && (!pad0 || !IS_RAM(pad0) || mld(c, M, pad1 + 0xac, 4) != mld(c, M, pad0 + 0xac, 4)); /* a driver and a rider */
     for (int r = 0; r < 2 && ctrl && IS_RAM(ctrl); r++) {
+        if (r == 0 && two && g_jump_rider_only) continue; /* BACK SEAT JUMP: the driver doesn't hop */
         uint32_t pad = (uint32_t)mld(c, M, ctrl + 0x20 + 4 * r + 8 * kart, 4);
         uint32_t port = pad && IS_RAM(pad) ? (uint32_t)mld(c, M, pad + 0xac, 4) : 4, extra;
         uint16_t buttons;

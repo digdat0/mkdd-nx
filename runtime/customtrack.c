@@ -674,8 +674,11 @@ static int plan(Ctx *c, uint8_t *M, uint32_t id) {
     if (!players) return CT_NONE; /* the attract demo */
     if (g_ct_mode == 1) return mode >= 1 && mode <= 3 ? g_ct_single : CT_NONE; /* a one-race Grand Prix (the SINGLE RACE row), Time Trial or Versus */
     if (g_ct_mode == 2 && mode == 2 && g_ct_cup >= 0 && g_ct_cup < g_ct_ncups) {
-        int st = (int16_t)ld16(c, M, RACE_INFO + 0x26);
-        return g_ct_cups[g_ct_cup].e[st & 3];
+        int st = (int16_t)ld16(c, M, RACE_INFO + 0x26), nx = (int)ld32(c, M, 0x803B0F34u + 0x94);
+        rt_log("tracks: cup race: stage %d, next-race counter %d", st, nx);
+        /* the game's own next-race counter (SequenceInfo +0x94) is the cup's course: the stage (RaceInfo +0x26) is reset to 0 by the
+         * course page the "next race" goes through, so it always replayed the first course */
+        return g_ct_cups[g_ct_cup].e[(nx >= 0 && nx < 4 ? nx : st) & 3];
     }
     return CT_NONE;
 }

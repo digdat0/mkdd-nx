@@ -430,6 +430,7 @@ extern volatile float g_mt_speed, g_mt_length;
 extern volatile uint32_t g_jump_held;
 extern volatile uint16_t g_pad_buttons[4]; /* hle.c: the buttons PADRead gave the game last, per port */
 extern volatile float g_jump_power;
+extern volatile uint32_t g_jump_rider_only; /* 1: in a kart with a driver and a rider, only the rider's JUMP hops */
 /* TRICKS (native.c): while a players' kart is in the air off a ramp or a drop (not the drift hop),
  * a HELD D-pad direction (or a stick flick) turns the drawn kart: up / down flip it, left / right
  * spin it, diagonals both; a tap then the same direction again a special; JUMP the rider's tricks,

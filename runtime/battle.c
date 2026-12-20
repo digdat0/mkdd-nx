@@ -1571,7 +1571,7 @@ static void four_rows_look(Ctx *c, uint8_t *M, uint32_t m) {
         uint32_t bat_a = s_tr.anim[TR_ROW[i]], still_a = s_tr.anim[still + i];
         for (int r = 0; r < s_tr.nx; r++)
             mst(c, M, s_tr.pane[r][i] + 0xf8, 4, pk && r == s_tr.row ? (dec ? s_tr.anim[drow[i]] : bat_a) : still_a);
-        mst(c, M, bat + 0xf8, 4, pk && !dec ? still_a : bat_a);
+        mst(c, M, bat + 0xf8, 4, pk ? still_a : bat_a); /* decided too: the game has left Battle, its leaving frames are not shown (a flicker on the row above) */
         mst(c, M, gp + 0xf8, 4, dec && drow == GP_ROW ? still_a : s_tr.anim[GP_ROW[i]]);
         if (ram_ptr(vs)) mst(c, M, vs + 0xf8, 4, dec && drow == VS_ROW ? still_a : s_tr.anim[VS_ROW[i]]);
     }
@@ -1589,7 +1589,7 @@ static void four_rows_look(Ctx *c, uint8_t *M, uint32_t m) {
             mst(c, M, s_tr.xkid[r][i] + 0xf8, 4, lit && !held ? s_tr.kid_anim[i] : s_tr.kid_tcp[i]);
             if (s_tr.xmat[r][i]) mst(c, M, s_tr.xkid[r][i] + s_tr.mat_off, 4, lit ? s_tr.bmat[i] : s_tr.xmat[r][i]);
         }
-        mst(c, M, s_tr.bkid[i] + 0xf8, 4, lit_any ? s_tr.kid_tcp[i] : s_tr.kid_anim[i]);
+        mst(c, M, s_tr.bkid[i] + 0xf8, 4, pk ? s_tr.kid_tcp[i] : s_tr.kid_anim[i]);
         if (s_tr.bmat[i]) {
             uint32_t own = s_tr.xmat[s_tr.row][i]; /* Battle takes the lit row's unlit material */
             mst(c, M, s_tr.bkid[i] + s_tr.mat_off, 4, lit_any && own ? own : s_tr.bmat[i]);
@@ -1600,9 +1600,13 @@ static void four_rows_look(Ctx *c, uint8_t *M, uint32_t m) {
                          * the lit one (its row an unlit one), the others an unlit one */
         uint32_t bar3 = ld32(c, M, m + TR_SRC[TR_BAR]), bar1 = ld32(c, M, m + TR_GP[TR_BAR]), bar2 = ld32(c, M, m + ROW_PANES[6]);
         const uint32_t *bm = s_tr.bar_mat;
-        uint32_t unlit = mode == 3 ? bm[3] : bm[0], lit = !dec ? bm[0] : s_tr.dmode == 0 ? bm[2] : bm[3];
+        /* decided on Grand Prix, the game has just left Battle (picked, it was told Battle) and fades Battle's own bar out
+         * over some frames: shown, that is the lit look flickering on the row above the custom row. Battle's bar and the
+         * unlit ones take the still unlit material (the Versus bar's: the game is not on Versus) meanwhile. */
+        bool gp_dec = dec && s_tr.dmode == 0;
+        uint32_t unlit = mode == 3 || gp_dec ? bm[3] : bm[0], lit = !dec ? bm[0] : s_tr.dmode == 0 ? bm[2] : bm[3];
         for (int r = 0; r < s_tr.nx; r++) mst(c, M, s_tr.pane[r][TR_BAR] + s_tr.mat_off, 4, pk && r == s_tr.row ? lit : unlit);
-        mst(c, M, bar3 + s_tr.mat_off, 4, pk && !dec ? bm[3] : bm[0]);
+        mst(c, M, bar3 + s_tr.mat_off, 4, pk && !dec ? bm[3] : gp_dec ? bm[3] : bm[0]);
         mst(c, M, bar1 + s_tr.mat_off, 4, dec && s_tr.dmode == 0 ? bm[0] : bm[2]);
         if (ram_ptr(bar2)) mst(c, M, bar2 + s_tr.mat_off, 4, dec && s_tr.dmode != 0 ? bm[0] : bm[3]);
     }

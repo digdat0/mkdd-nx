@@ -199,6 +199,7 @@ static void defaults(void) {
     g_set.battle_karts = 4;
     g_set.bomb_hits = 4;
     g_set.vs_karts = 0;
+    g_set.jump_rider = 0;
     g_set.jump = 2; /* MID, on ZL (g_map_default) */
     g_set.tricks = 0;
     g_set.laps = 0;
@@ -320,6 +321,7 @@ void settings_load(const char *path) {
         else if (!strcmp(k, "bomb_hits")) g_set.bomb_hits = atoi(v) < 4 ? 4 : atoi(v) > 20 ? 20 : atoi(v) & ~1;
         else if (!strcmp(k, "mt_length")) g_set.mt_length = atoi(v) < 0 ? 0 : atoi(v) >= MT_N_LENGTHS ? MT_N_LENGTHS - 1 : atoi(v);
         else if (!strcmp(k, "tricks")) g_set.tricks = atoi(v) < 0 || atoi(v) > 2 ? 0 : atoi(v);
+        else if (!strcmp(k, "jump_rider")) g_set.jump_rider = atoi(v) > 0;
         else if (!strcmp(k, "jump")) g_set.jump = atoi(v) < 0 || atoi(v) > 3 ? 0 : atoi(v);
         else if (!strcmp(k, "laps")) g_set.laps = atoi(v) < 0 || atoi(v) > 7 ? 0 : atoi(v);
         else if (!strcmp(k, "free_camera")) g_set.free_cam = atoi(v) < 0 || atoi(v) > 3 ? 1 : atoi(v);
@@ -453,7 +455,7 @@ void settings_save(void) {
     fprintf(f, "map_version=3\n");
     fprintf(f, "drafting=%d\ncpu_draft=%d\ndraft_strength=%d\ndraft_distance=%d\n", g_set.draft, g_set.draft_cpu,
             g_set.draft_power, g_set.draft_range);
-    fprintf(f, "coins=%d\n", g_set.coins);
+    fprintf(f, "coins=%d\njump_rider=%d\n", g_set.coins, g_set.jump_rider);
     fprintf(f, "vs_karts=%d\n", g_set.vs_karts);
     fprintf(f, "mt_cpu=%d\nsingle_battle=%d\nbattle_karts=%d\nbomb_hits=%d\nperfect_start=%d\ntricks=%d\n", g_set.mt_cpu, g_set.battle_cpus, g_set.battle_karts, g_set.bomb_hits, g_set.perfect_start, g_set.tricks);
     fprintf(f, "mt_sweeps=%d\nmt_speed=%d\nmt_length=%d\njump=%d\nlaps=%d\nfree_camera=%d\ncamera_height=%d\ncamera_distance=%d\n", g_set.mt_sweeps, g_set.mt_speed,
@@ -583,7 +585,7 @@ enum { PAGE_MAIN, PAGE_MAP, PAGE_EXIT, PAGE_COLOR, PAGE_DEBUG, PAGE_GFX, PAGE_UP
 enum { M_GAME, M_GFX, M_CAM, M_CTRL, M_MULTI, M_MODS, M_CHEATS, M_EXIT, M_UPDATE, M_DEBUG, M_COUNT };
 enum { MD_MOD, MD_LANG, MD_AUDIO, MD_HD, MD_CHARS, MD_KARTS, MD_ITEMS, MD_TEST, MD_RESTART, MD_BACK, MD_COUNT };
 static int mods_row(int r) { return r >= MD_TEST && !g_set.test_item ? r + 1 : r; }
-enum { MP_SPLIT, MP_SOLO, MP_LAN, MP_BACK, MP_COUNT };
+enum { MP_SPLIT, MP_SOLO, MP_RIDER_JUMP, MP_LAN, MP_BACK, MP_COUNT };
 /* LAN PLAY's page (A on MULTIPLAYER's LAN PLAY): RESTART NOW only while a change waits for one (lan_rows) */
 enum { LN_LAN, LN_PEER, LN_LINK, LN_RESTART, LN_BACK, LN_COUNT };
 static unsigned s_mods_found, s_mod_running;
@@ -801,6 +803,7 @@ void cheats_apply(void) {
     g_bomb_hits = (uint32_t)g_set.bomb_hits;
     g_vs_karts = (uint32_t)g_set.vs_karts;
     g_jump_power = JUMP_POWER[g_set.jump & 3];
+    g_jump_rider_only = (uint32_t)g_set.jump_rider;
     g_tricks = (uint32_t)g_set.tricks;
     special_apply();
 }
@@ -1279,6 +1282,7 @@ static bool menu_input_real(const uint64_t down_[4], const uint64_t held_[4], bo
         switch (*sel) {
         case MP_SPLIT: g_set.vsplit = !g_set.vsplit; settings_save(); break;
         case MP_SOLO: g_set.split_objects = !g_set.split_objects; settings_save(); break;
+        case MP_RIDER_JUMP: g_set.jump_rider = !g_set.jump_rider; cheats_apply(); settings_save(); break;
         case MP_LAN:
             if (ok) { s_page = PAGE_LAN; s_sel[PAGE_LAN] = 0; }
             else { g_set.lan = !g_set.lan; settings_save(); }
@@ -2071,13 +2075,14 @@ void menu_draw(int w, int h, float fps, const char *perf) {
         } else if (s_page == PAGE_ITEMS) {
             hint = items_page(x, y + top, pw, rh * (float)rows, k);
         } else if (s_page == PAGE_MULTI) {
-            static const char *labels[MP_COUNT] = {"SPLIT SCREEN", "FULL DETAIL", "LAN PLAY", "BACK"};
-            const char *values[MP_COUNT] = {g_set.vsplit ? "SIDE BY SIDE" : "TOP AND BOTTOM", g_set.split_objects ? "ON" : "OFF", g_set.lan ? "ON" : "OFF", NULL};
-            static const bool more[MP_COUNT] = {false, false, true, false};
+            static const char *labels[MP_COUNT] = {"SPLIT SCREEN", "FULL DETAIL", "BACK SEAT JUMP", "LAN PLAY", "BACK"};
+            const char *values[MP_COUNT] = {g_set.vsplit ? "SIDE BY SIDE" : "TOP AND BOTTOM", g_set.split_objects ? "ON" : "OFF", g_set.jump_rider ? "BACK SEAT ONLY" : "EVERYONE", g_set.lan ? "ON" : "OFF", NULL};
+            static const bool more[MP_COUNT] = {false, false, false, true, false};
             for (int i = 0; i < MP_COUNT; i++, ry += rh) mrow(x, ROW_Y(i, MP_COUNT), pw, rh, k, s_sel[PAGE_MULTI] == i, labels[i], values[i], more[i]);
             const int s = s_sel[PAGE_MULTI];
             hint = s == MP_SPLIT                  ? "2 PLAYERS: THE SCREENS LEFT AND RIGHT OR TOP AND BOTTOM"
                    : s == MP_SOLO                 ? "SPLIT SCREEN: THE SINGLE PLAYER COURSES AND OBJECTS (DINO DINO JUNGLE'S CRYSTALS). NEXT COURSE"
+                   : s == MP_RIDER_JUMP           ? "2 PLAYERS ON ONE KART: ONLY THE ONE ON THE BACK CAN USE THE JUMP BUTTON"
                    : s == MP_LAN && lan_pending() ? "A: LAN SETTINGS. CHANGES AFTER A RESTART: SEE RESTART NOW THERE"
                    : s == MP_LAN                  ? "A: LAN SETTINGS AND CONNECTION   LEFT/RIGHT: ON, OFF"
                                                   : "B: BACK";
