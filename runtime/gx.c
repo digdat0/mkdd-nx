@@ -2508,6 +2508,7 @@ static void draw_body(uint32_t cmd, const uint8_t *c) {
         side = mid < -0.2f ? 1 : mid > 0.2f || G.hud_zone == 2 ? 2 : 0;
         uint32_t z = G.hud_zone & 0xFF;
         if (z >= 4 && z <= 6) side = z - 4; /* MODERN HUD: the group's side */
+        if (z == HUD_ZONE_MARK) side = 3;   /* a player's mark over a kart: the middle, its scissor left as the 3D view's */
     }
     if (hud) {
         uint32_t fl = XV_HUD | (side == 1 ? XV_HUD_LEFT : side == 2 ? XV_HUD_RIGHT : 0);

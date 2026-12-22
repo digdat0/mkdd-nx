@@ -49,6 +49,11 @@ extern volatile uint32_t g_split3_vi;     /* native.c split3_mark: g_vi_count + 
 #define GX_CHROME_MARK 0x434852u         /* "CHR": a CP 0x01 marker (GX_CHROME_MARK << 8 | 1): the draws that follow take texcoord 0 from a mirror ball, until a 0 (items.c, the Metal Box) */
 #define GX_FADE_MARK 0x464144u           /* "FAD": a CP 0x01 marker (GX_FADE_MARK << 8 | alpha) fades the draws that follow, alpha 0 ends it (items.c, the Boo ghost) */
 #define HUD_ZONE_MIRROR 0x4D495252u      /* native.c's HUD marker: this frame's race HUD is DASHBOARD's, one player: draw the mirror */
+/* hud.c's HUD marker around a player's mark over another player's kart (Race2D::drawPlayerMark, split
+ * screen): its place comes from the widened 3D view (SiUtil::getScreenPos), so hud.c moves it to land
+ * there after the 4:3 HUD's narrowing; drawn in the middle (Batch.hud 4) with its scissor (the kart's
+ * 3D view) not narrowed */
+#define HUD_ZONE_MARK 7u
 extern volatile float g_mirror_eye[2];  /* where the rear-view mirror looks back from in the camera's view, x and z */
 extern volatile float g_mirror_tilt[2]; /* ... how much further down than the camera it looks: sin, cos */
 #define XV_REC_MASK 0x0FFFFFFFu
@@ -100,7 +105,8 @@ typedef struct {
     TevState tev;
     uint32_t vert_first, vert_count, index_first, index_count;
     uint32_t rect[4];      /* pixel rectangle [x0, y0, x1, y1) in EFB pixels, y down */
-    uint32_t hud;          /* 0, or vertices carry XV_HUD: 1 middle, 2 left edge, 3 right edge (a 4:3 HUD also moves the rectangle) */
+    uint32_t hud;          /* 0, or vertices carry XV_HUD: 1 middle, 2 left edge, 3 right edge (a 4:3 HUD also moves the rectangle),
+                            * 4 middle with the rectangle kept (HUD_ZONE_MARK) */
     uint32_t layout;       /* vertex layout (see gx_layout_stride); vert_first counts in its stride */
 } Batch;
 

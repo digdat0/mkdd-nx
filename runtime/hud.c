@@ -1719,6 +1719,10 @@ uint64_t i_drawK2D__10K2DPictureFffffb(Ctx *c, uint8_t *M, ARGS) {
     UNUSED_ARGS;
     uint32_t self = (uint32_t)a0;
     if (!mld(c, M, self + 0xb0, 1)) return 0;
+    /* Race2D::drawPlayerMark (0x8014573c-0x80145bc8) calling: a player's mark over another player's kart, at
+     * SiUtil::getScreenPos's place in the widened 3D view (moved below) */
+    uint32_t lr = (uint32_t)RD(c, REG_LR, 4);
+    bool mark = lr > 0x8014573Cu && lr < 0x80145BC8u && g_hud_wide && g_aspect_scale > 1.0f && g_aspect_scale < 4.0f;
     /* The mirror with the race HUD only: not in the course preview or the drop to the start line,
      * where Race2D draws but no piece of it is shown. Asked at its first piece, hidden or not. */
     int player;
@@ -1731,8 +1735,10 @@ uint64_t i_drawK2D__10K2DPictureFffffb(Ctx *c, uint8_t *M, ARGS) {
     float e = 0, roll = 0; /* MODERN: how far (1 fully, sliding back after the finish), the row's roll */
     float ndx = 0, ndy = 0; /* ... a picture moved within its group first (four players' lap count) */
     bool meter = false;     /* DASHBOARD: a block of the speed's arc */
-    bool vs = s_hud_two && g_vsplit_on; /* two players side by side: p2_race.blo's groups in columns, any style */
-    if (vs) {
+    bool vs = s_hud_two && g_vsplit_on && !mark; /* two players side by side: p2_race.blo's groups in columns, any style */
+    if (mark) {
+        /* not one of the HUD's groups */
+    } else if (vs) {
         char t[9];
         int n = pane_tag(c, M, self, t), view = 0;
         mg = modern_group2(t, n, s_hud_call, &view);
@@ -1885,6 +1891,19 @@ uint64_t i_drawK2D__10K2DPictureFffffb(Ctx *c, uint8_t *M, ARGS) {
             stfn(c, M, mtx, mm, 12);
         }
         if (s_zone_now != z) hud_zone(s_zone_now = z);
+    } else if (mark) {
+        /* SiUtil::getScreenPos projects the kart with its camera's aspect, which widescreen widens, into the
+         * EFB's 608 units across the whole (wide) picture; the HUD's 2D is narrowed to the 4:3 middle (x / the
+         * aspect scale about the middle, or moved to an edge), so the mark fell short of its kart, more the
+         * further out. Its point (x) moved out by the aspect scale, so the narrowing brings it back onto the
+         * kart; the picture's own size and its offset from x stay the HUD's (narrowed, the right shape). */
+        double dx;
+        memcpy(&dx, &a1, 8);
+        float m[12], x = (float)dx;
+        ldfn(c, M, mtx, m, 12);
+        m[3] = 304.0f + (x - 304.0f) * g_aspect_scale + (m[3] - x);
+        if (isfinite(m[3])) mtx = sp + 0x30, stfn(c, M, mtx, m, 12);
+        if (s_zone_now != HUD_ZONE_MARK) hud_zone(s_zone_now = HUD_ZONE_MARK);
     } else {
         uint32_t z = s_hud_zone;
         if (vs) {
@@ -1940,6 +1959,7 @@ uint64_t i_drawK2D__10K2DPictureFffffb(Ctx *c, uint8_t *M, ARGS) {
         o[13] = tt[v];
     }
     hw_gather_copy(q, sizeof q);
+    if (mark) hud_zone(s_zone_now = s_hud_zone); /* what follows (not drawK2D's) keeps the race HUD's marker */
     frame_pop(c, old_sp);
     return 0;
 }

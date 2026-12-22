@@ -1714,7 +1714,7 @@ bool render_update(float scale_in) {
                     cur_ub = ~0u;
                 }
                 uint32_t x0 = efb_px(b->rect[0], scale), y0 = efb_px(b->rect[1], scale), x1 = efb_px(b->rect[2], scale), y1 = efb_px(b->rect[3], scale);
-                if (sq > 0 && b->hud) {
+                if (sq > 0 && b->hud && b->hud != 4) { /* 4: a mark over a kart keeps its 3D view's scissor */
                     float cx = (float)f->efb[0] * scale * 0.5f;
                     float shx = b->hud == 2 ? -sq * cx : b->hud == 3 ? sq * cx : 0.0f;
                     x0 = (uint32_t)(cx + ((float)x0 - cx) * (1.0f - sq) + shx + 0.5f);
