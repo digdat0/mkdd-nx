@@ -252,8 +252,31 @@ static double fov_widen(double deg) {
     double r = atan(tan(deg * (3.14159265358979323846 / 360.0)) * g_fov_scale) * (360.0 / 3.14159265358979323846);
     return r < 170.0 ? r : 170.0;
 }
+/* After a split-screen race the views slide back into one (FUN_802b372c..FUN_802b4e2c, one per screen
+ * layout): each frame they set the camera's viewport and its aspect +0x168 to the moving view's width /
+ * height, the 4:3 picture's, so the merged view was stretched across a wide screen. A projection built
+ * from a remembered camera's aspect that is no longer the one set up here (s_cams .bits) is that: it gets
+ * the aspect scale. The camera's own field is left as the game wrote it (those functions read it back). */
+static double aspect_merging(Ctx *c, uint8_t *M, double aspect) {
+    float scale = g_aspect_scale, a = (float)aspect;
+    uint32_t bits;
+    if (scale == 1.0f || !(a > 0.0f)) return aspect;
+    memcpy(&bits, &a, 4);
+    for (unsigned k = 0; k < 8; k++) {
+        uint32_t cam = s_cams[k].cam;
+        if (!cam || !IS_RAM(cam) || bits == s_cams[k].bits || ld32(c, M, cam + 0x168) != bits) continue;
+        return rs((double)a * scale);
+    }
+    return aspect;
+}
 uint64_t i_FUN_801a77e8(Ctx *c, uint8_t *M, ARGS) {
     UNUSED_ARGS;
+    double asp = aspect_merging(c, M, ps_d(a2));
+    if (asp != ps_d(a2)) {
+        uint64_t f = dbits(asp);
+        WR(c, 0x4010, 8, f);
+        WR(c, 0x5010, 8, f);
+    }
     if (g_fov_scale != 1.0f) {
         uint64_t f = dbits(rs(fov_widen(ps_d(a1))));
         WR(c, 0x4008, 8, f);
