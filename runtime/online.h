@@ -15,7 +15,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define ON_VERSION 8
+#define ON_VERSION 10        /* 9: 16 consoles, two of them may share a kart; 10: what is not picked yet (OnKart.open) */
 #define ON_PORT 51910        /* the game's LAN mode uses 51900: the two never meet */
 /* the broadcast address of the network an address is on (host order). Home mesh networks are often wider than /24: a search sent to
  * x.y.z.255 on a /22 reaches nobody (2026-12-14: a Switch could not find a PC host) */
@@ -24,7 +24,7 @@ static inline uint32_t on_broadcast_of(uint32_t ip, uint32_t mask) { return ip |
  * 169.254 networks only when there is no other (a PC has several dead adapters with one; a LAN party without a router has nothing else).
  * own (may be NULL): the first address used */
 int on_broadcast_list(const uint32_t *ip, const uint32_t *mask, int n, uint32_t *out, int max, uint32_t *own);
-#define ON_MAX_SLOTS 8       /* consoles in a lobby (the game's Wi-Fi mode: up to 8) */
+#define ON_MAX_SLOTS 16      /* consoles in a lobby: eight karts of two */
 #define ON_MAX_KARTS 8       /* karts in a race, over all consoles */
 #define ON_CONSOLE_PADS 4    /* controllers on one console: up to 4 karts (split screen), or two riders in one kart */
 #define ON_NAME 16
@@ -44,16 +44,27 @@ typedef enum {
     ON_OK, ON_REJ_VERSION = 1, ON_REJ_CONTENT, ON_REJ_FULL, ON_REJ_STARTED, ON_REJ_TIMEOUT, ON_REJ_KICKED
 } OnReason;
 
-typedef struct { uint8_t pads, driver[2], kart; } OnKart; /* one kart of a console: its controllers (1, or 2 riding together), the game's character and kart ids */
+/* Two consoles in one kart: a console with one controller may bring no kart and take the free seat of another console's instead
+ * (OnPlayer.ride). Its k[0] stays, for the driver it brings: driver[0] is then the kart's second. */
+#define ON_RIDE(slot, local) ((uint8_t)(1 + (slot) * ON_CONSOLE_PADS + (local)))
+#define ON_RIDE_SLOT(r) (((r) - 1) / ON_CONSOLE_PADS)
+#define ON_RIDE_LOCAL(r) (((r) - 1) % ON_CONSOLE_PADS)
+typedef struct { uint8_t pads, driver[2], kart, open; } OnKart; /* one kart of a console: its controllers (1, or 2 riding together), the game's character and kart ids;
+                                                              * open: what its player has not picked yet (bits: 1 the driver, 2 the passenger, 4 the kart), shown as empty */
 typedef struct {
     bool used, ready;
     char name[ON_NAME];
     uint8_t nk;                 /* karts on that console, 1..4; their pads add up to at most ON_CONSOLE_PADS */
     OnKart k[ON_CONSOLE_PADS];  /* chosen on that console */
+    uint8_t ride;               /* 0: its own karts; else ON_RIDE: it sits second in that kart and brings none */
     uint16_t ping_ms;
 } OnPlayer;
 /* kart number -> whose it is: consoles in slot order, each one's karts in order (the same on every console) */
-typedef struct { uint8_t console, local, pads, pad0; } OnSeat; /* pad0: that console's first controller for this kart */
+typedef struct {
+    uint8_t console, local, pads, pad0; /* pads: its riders, 1 or 2; pad0: that console's first controller for this kart */
+    uint8_t rcon[2], rpad[2];           /* each rider's console and which controller there (the second: another console's when they share it) */
+} OnSeat;
+static inline bool on_shared(const OnSeat *s) { return s->pads == 2 && s->rcon[1] != s->rcon[0]; }
 typedef struct { uint8_t d[4], extra; } OnPad; /* the pad: buttons (little endian), stick x, stick y; the port's extra bits (jump, trick nibble, signature) */
 
 typedef struct {
@@ -93,8 +104,8 @@ typedef struct {
     /* the karts and consoles of the race as it was started: what follows must not move when a console leaves */
     OnSeat rseat[ON_MAX_KARTS];
     int rnk;
-    uint8_t rused;                   /* slots that started it */
-    uint8_t gone;                    /* slots that have left it (bit per slot) */
+    uint16_t rused;                  /* slots that started it */
+    uint16_t gone;                   /* slots that have left it (bit per slot) */
     uint32_t gone_from[ON_MAX_SLOTS];/* a gone console has no input from this label on: it is neutral, nobody waits for it */
     bool race_live;                  /* client: I am back in the lobby, the race runs on for others (until the host's lobby is heard) */
     uint32_t my_from;                /* client: my gone_from, told to the host until then */
@@ -106,6 +117,8 @@ typedef struct {
     uint64_t t_start;
     uint64_t t_loading;              /* client: when the START was taken */
     uint64_t t_over0, t_over1;       /* client: the host's lobby first and last heard while this console is still in the race */
+    bool ended;                      /* client: the host ended the race for everyone (on_host_end) */
+    uint64_t t_ended, t_end_sent;    /* host: when it did (0: it did not): told again for a while, a datagram may be lost */
     OnInput in[ON_MAX_SLOTS][ON_INPUT_RING];
     uint32_t in_top[ON_MAX_SLOTS];   /* highest frame received (valid only if in_any) */
     bool in_any[ON_MAX_SLOTS];
@@ -118,6 +131,7 @@ typedef struct {
     int64_t offset_ns; uint64_t rtt_ns_best; bool offset_ok;
     /* state samples from others */
     struct { uint32_t frame; uint8_t d[ON_STATE_MAX]; uint8_t n; bool fresh; } st[ON_MAX_KARTS];
+    uint8_t bun[1200]; int nbun;     /* host: inputs and kart states on their way to every client, several in one datagram (on_flush) */
     OnFound found[8]; int nfound;
     uint64_t rx, tx, rx_bad, rx_dup;  /* counters for the log */
 } OnNode;
@@ -134,6 +148,11 @@ void on_poll(OnNode *n);                    /* every frame or so */
 /* lobby */
 void on_select(OnNode *n, const OnKart *karts, int nk, bool ready); /* this console's karts and riders (the host cuts them down when the race is full) */
 int on_karts(const OnNode *n, OnSeat seat[ON_MAX_KARTS]);            /* the race's karts; returns how many */
+OnKart on_seat_kart(const OnNode *n, const OnSeat *s);               /* a race kart's drivers and kart (a shared one: each console's own driver) */
+bool on_seat_open(const OnNode *n, uint8_t ride, int who);           /* that kart (ON_RIDE) has a free seat console `who` could take (-1: a new one) */
+bool on_ride(OnNode *n, uint8_t ride);                               /* this console takes that seat, or (0) goes back to a kart of its own; false: it cannot */
+bool on_kart_room(const OnNode *n, int who);                         /* the race has room for a kart of console `who`'s own */
+int on_people(const OnNode *n);                                      /* controllers over all consoles */
 int on_pads(const OnPlayer *q);                                      /* controllers that console brings */
 void on_set_cfg(OnNode *n, const uint8_t cfg[ON_CFG]);  /* host only */
 int on_count(const OnNode *n);
@@ -148,6 +167,9 @@ void on_end_race(OnNode *n);                /* this console's race is over: back
 /* This console leaves a race that is still running: a client goes back to the lobby; the host's game does too but it stays the race's hub
  * (state ON_RACE, gone bit 0) until the others are out. */
 void on_quit_race(OnNode *n);
+/* The host ends the race for everyone, whether its own game is still in it or has left: it is back in the lobby at once, the others are told
+ * (on_host_over is true there). false: there is no race of this host's running. */
+bool on_host_end(OnNode *n);
 bool on_in_race(const OnNode *n);           /* loading or racing, and this console has not left it */
 bool on_gone(const OnNode *n, int slot);    /* that console has left the current race */
 bool on_go(const OnNode *n);                /* GO known: race frame 0 time is fixed */
@@ -155,8 +177,8 @@ bool on_go(const OnNode *n);                /* GO known: race frame 0 time is fi
 int64_t on_race_frame(const OnNode *n, uint64_t now_ns, double *frac);
 
 /* race input */
-static inline bool on_host_over(const OnNode *n) { /* client: the host has been back in its lobby for 3 s: its race is over, and it sends no more input */
-    return !n->host && n->state == ON_RACE && n->t_over0 && n->t_over1 - n->t_over0 > 3000000000ull;
+static inline bool on_host_over(const OnNode *n) { /* client: the host ended the race, or has been back in its lobby for 3 s: its race is over, and it sends no more input */
+    return !n->host && n->state == ON_RACE && (n->ended || (n->t_over0 && n->t_over1 - n->t_over0 > 3000000000ull));
 }
 void on_input_reset(OnNode *n);              /* the race starts: forget the menus' inputs */
 void on_input_local(OnNode *n, uint32_t frame, const OnPad p[ON_CONSOLE_PADS]); /* every race frame, in order; frame: the one it is for (the sender adds its input delay) */
@@ -167,6 +189,8 @@ bool on_input_get(OnNode *n, int slot, uint32_t frame, OnInput *out, bool *exact
 bool on_input_latest(OnNode *n, int slot, OnInput *out);
 /* state: each of my karts', to the others; theirs, newest first-come */
 void on_state_local(OnNode *n, int kart, uint32_t frame, const void *d, int len);
+int on_reporter(const OnNode *n, int kart);  /* the console that reports kart k: its owner, or the one left in it when the owner has gone; the host for the computer's */
+void on_flush(OnNode *n);                    /* host: what waits to be relayed goes out (on_poll and on_input_local do it too) */
 bool on_state_get(OnNode *n, int kart, uint32_t *frame, void *d, int *len);
 
 /* in a session the console must not dim and sleep: an idle lobby is silent for a sleeping console, and it is dropped */

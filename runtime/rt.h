@@ -358,7 +358,7 @@ extern volatile uint32_t g_hud_hide;
  * top with one player (native.c pill_panels), MODERN with more. g_speed_kmh: the speedometer in km/h
  * (the US game's is mph). */
 extern volatile uint32_t g_hud_modern, g_hud_pills, g_speed_kmh;
-/* SKIP INTRO (PC, settings.ini skip_intro): the boot's logo screens hurried and its opening movie left out,
+/* SKIP INTRO (settings.ini skip_intro, on by default): the boot's logo screens hurried and its opening movie left out,
  * straight to the title (hle.c boot_skip) */
 extern volatile uint32_t g_skip_intro;
 /* Two players side by side (native.c vsplit_sync): the screens left and right instead of top and

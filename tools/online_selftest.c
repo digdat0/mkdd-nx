@@ -7,9 +7,9 @@
 
 #include "../runtime/online.h"
 
-typedef struct { uint64_t at; int to; OnAddr from; int len; uint8_t d[768]; } Pkt;
+typedef struct { uint64_t at; int to; OnAddr from; int len; uint8_t d[1400]; } Pkt;
 #define QMAX 16384
-#define NODES 9 /* eight consoles, and one more to be turned away */
+#define NODES 17 /* sixteen consoles, and one more to be turned away */
 static Pkt q[QMAX];
 static int nq, nn = 3; /* nn: the consoles of the test in hand */
 static uint64_t g_now = 1000000000ull;
@@ -20,7 +20,7 @@ static uint32_t rng = 12345;
 static uint32_t rnd(void) { rng = rng * 1664525u + 1013904223u; return rng >> 8; }
 
 typedef struct { int idx; } Ctx;
-static Ctx ctx[NODES] = {{0}, {1}, {2}, {3}, {4}, {5}, {6}, {7}, {8}};
+static Ctx ctx[NODES] = {{0}, {1}, {2}, {3}, {4}, {5}, {6}, {7}, {8}, {9}, {10}, {11}, {12}, {13}, {14}, {15}, {16}};
 
 static bool g_two_addr; /* the host's answers also arrive from a second address */
 static int g_alien = -1; /* this node runs another online version: what it sends and gets looks so to the other end */
@@ -49,6 +49,7 @@ static void deliver(void) {
             on_packet(&node[p.to], p.from, p.d, p.len);
         } else i++;
     }
+    for (int i = 0; i < nn; i++) if (node[i].host) on_flush(&node[i]); /* (the net thread: after each round of receiving) */
 }
 static void step_ms(int ms, bool poll) {
     for (int i = 0; i < ms; i++) {
@@ -73,7 +74,7 @@ static void setup(int consoles, uint32_t fp_odd_one, int odd) {
 static void choose(int k, const char *lay, bool ready) {
     OnKart c[ON_CONSOLE_PADS] = {{0}};
     int nk = (int)strlen(lay);
-    for (int i = 0; i < nk; i++) c[i] = (OnKart){(uint8_t)(lay[i] - '0'), {(uint8_t)(k * 2 + i), (uint8_t)(k * 2 + i + 1)}, (uint8_t)(k + i)};
+    for (int i = 0; i < nk; i++) c[i] = (OnKart){(uint8_t)(lay[i] - '0'), {(uint8_t)(k * 2 + i), (uint8_t)(k * 2 + i + 1)}, (uint8_t)(k + i), 0};
     on_select(&node[k], c, nk, ready);
 }
 
@@ -235,7 +236,174 @@ static void full_test(void) {
     CHECK(seat[7].console == node[2].slot && seat[7].local == 0 && seat[4].console == node[1].slot && seat[4].local == 0 && seat[6].pad0 == 2, "seats out of order");
     on_join(&node[3], (OnAddr){1, ON_PORT});
     step_ms(800, true);
-    CHECK(node[3].state == ON_FAILED && node[3].reason == ON_REJ_FULL, "a ninth kart: %s (%s)", on_state_name(node[3].state), on_reason_name(node[3].reason));
+    CHECK(node[3].state == ON_LOBBY_CLIENT && node[0].pl[node[3].slot].ride == ON_RIDE(0, 0), "a console past the eighth kart gets a free seat: %s, ride %d", on_state_name(node[3].state), node[0].pl[node[3].slot].ride);
+    on_leave(&node[3]);
+    choose(0, "22", true), choose(1, "22", true); /* (two free places: the third console keeps one kart) */
+    step_ms(800, true);
+    choose(2, "22", true);
+    step_ms(800, true);
+    CHECK(on_karts(&node[0], seat) == 6, "six karts of two: %d", on_karts(&node[0], seat));
+    on_join(&node[3], (OnAddr){1, ON_PORT}), step_ms(800, true), choose(3, "22", true), step_ms(800, true);
+    CHECK(on_karts(&node[0], seat) == 8 && on_people(&node[0]) == 16, "sixteen people: %d karts, %d people", on_karts(&node[0], seat), on_people(&node[0]));
+    on_join(&node[4], (OnAddr){1, ON_PORT});
+    step_ms(800, true);
+    CHECK(node[4].state == ON_FAILED && node[4].reason == ON_REJ_FULL, "a seventeenth player: %s (%s)", on_state_name(node[4].state), on_reason_name(node[4].reason));
+}
+
+/* ---- two consoles in one kart ---- */
+/* every node agrees with the host on who sits where; every kart is one console's or shared by two, and nobody sits twice */
+static void same_seats(const char *what) {
+    OnSeat a[ON_MAX_KARTS], b[ON_MAX_KARTS];
+    const int na = on_karts(&node[0], a);
+    int people = 0;
+    unsigned in = 0;
+    for (int k = 0; k < na; k++) {
+        people += a[k].pads;
+        in |= 1u << a[k].rcon[0];
+        if (a[k].pads == 2) { CHECK(!on_shared(&a[k]) || !(in >> a[k].rcon[1] & 1), "%s: console %d sits twice", what, a[k].rcon[1]); in |= 1u << a[k].rcon[1]; }
+    }
+    CHECK(people == on_people(&node[0]), "%s: %d people in %d karts, the lobby has %d", what, people, na, on_people(&node[0]));
+    for (int s = 0; s < ON_MAX_SLOTS; s++) CHECK(!node[0].pl[s].used || (in >> s & 1), "%s: console %d has no seat", what, s);
+    for (int k = 1; k < nn; k++) {
+        if (node[k].state != ON_LOBBY_CLIENT && node[k].state != ON_LOADING && node[k].state != ON_RACE) continue;
+        const int nb = on_karts(&node[k], b);
+        CHECK(na == nb && !memcmp(a, b, sizeof a[0] * (size_t)na), "%s: node %d sees other seats (%d karts, the host %d)", what, k, nb, na);
+        for (int i = 0; i < na && i < nb; i++) {
+            const OnKart x = on_seat_kart(&node[0], &a[i]), y = on_seat_kart(&node[k], &b[i]);
+            CHECK(!memcmp(&x, &y, sizeof x), "%s: node %d sees kart %d with other drivers", what, k, i);
+        }
+    }
+}
+static int slot_node(int slot) { for (int k = 0; k < nn; k++) if (node[k].slot == slot) return k; return -1; }
+
+/* sixteen consoles: eight bring karts, the next eight find them taken and sit down in them */
+static void sixteen_lobby(void) {
+    g_loss = 0, g_lat_ms = 4, g_jit_ms = 0;
+    setup(16, 0, -1);
+    on_host(&node[0]);
+    for (int k = 1; k < 16; k++) on_join(&node[k], (OnAddr){1, ON_PORT}), step_ms(300, true), choose(k, "1", true);
+    choose(0, "1", true);
+    step_ms(1000, true);
+    OnSeat seat[ON_MAX_KARTS];
+    CHECK(on_count(&node[0]) == 16 && on_karts(&node[0], seat) == 8 && on_people(&node[0]) == 16, "sixteen: %d consoles, %d karts, %d people", on_count(&node[0]), on_karts(&node[0], seat), on_people(&node[0]));
+    for (int k = 0; k < 8; k++) CHECK(on_shared(&seat[k]), "sixteen: kart %d is not shared", k);
+    same_seats("sixteen");
+    CHECK(on_all_ready(&node[0]), "sixteen: all ready");
+}
+static void ride_lobby_test(void) {
+    printf("sharing a kart: the lobby\n");
+    g_loss = 0, g_lat_ms = 4, g_jit_ms = 0;
+    setup(4, 0, -1);
+    on_host(&node[0]);
+    for (int k = 1; k < 4; k++) on_join(&node[k], (OnAddr){1, ON_PORT}), step_ms(300, true);
+    for (int k = 0; k < 4; k++) choose(k, "1", true);
+    step_ms(600, true);
+    OnSeat seat[ON_MAX_KARTS];
+    /* node 1 rides with the host: both drivers are in the kart, each console's own choice */
+    CHECK(on_ride(&node[1], ON_RIDE(0, 0)), "a free seat is refused");
+    step_ms(600, true);
+    CHECK(on_karts(&node[0], seat) == 3 && on_shared(&seat[0]) && seat[0].rcon[1] == node[1].slot, "riding: %d karts", on_karts(&node[0], seat));
+    { const OnKart k = on_seat_kart(&node[0], &seat[0]); CHECK(k.driver[0] == 0 && k.driver[1] == 2 && k.pads == 2, "drivers %d %d", k.driver[0], k.driver[1]); }
+    CHECK(!on_all_ready(&node[0]), "changing seats keeps READY");
+    same_seats("riding");
+    choose(1, "1", true), step_ms(400, true); /* (its choice again: the seat stays) */
+    CHECK(node[0].pl[node[1].slot].ride == ON_RIDE(0, 0) && node[0].pl[node[1].slot].ready, "the seat is lost with a new choice");
+    CHECK(!on_ride(&node[2], ON_RIDE(0, 0)), "a taken seat is given");
+    CHECK(!on_ride(&node[2], ON_RIDE(node[1].slot, 0)), "a seat in the kart of someone who has none");
+    /* two at the same moment for one seat: the host gives it to one, the other keeps a kart */
+    on_ride(&node[1], 0), step_ms(400, true);
+    on_ride(&node[1], ON_RIDE(node[3].slot, 0)), on_ride(&node[2], ON_RIDE(node[3].slot, 0));
+    step_ms(600, true);
+    CHECK((node[0].pl[node[1].slot].ride != 0) != (node[0].pl[node[2].slot].ride != 0) && on_karts(&node[0], seat) == 3, "two for one seat: rides %d %d", node[0].pl[node[1].slot].ride, node[0].pl[node[2].slot].ride);
+    same_seats("two for one seat");
+    /* the owner brings a second player into the kart: the rider has a kart again */
+    choose(3, "2", true), step_ms(600, true);
+    CHECK(on_karts(&node[0], seat) == 4, "the seat went to the owner's own: %d karts", on_karts(&node[0], seat));
+    same_seats("seat gone");
+    /* the owner leaves the lobby, and the owner sits down elsewhere */
+    choose(3, "1", true), step_ms(400, true);
+    on_ride(&node[1], ON_RIDE(node[3].slot, 0)), step_ms(400, true);
+    on_leave(&node[3]), step_ms(600, true);
+    CHECK(on_karts(&node[0], seat) == 3 && !node[0].pl[node[1].slot].ride, "the owner left: %d karts", on_karts(&node[0], seat));
+    same_seats("owner left");
+    on_ride(&node[1], ON_RIDE(0, 0)), step_ms(400, true);
+    on_ride(&node[0], ON_RIDE(node[2].slot, 0)), step_ms(400, true);
+    CHECK(on_karts(&node[0], seat) == 2 && node[0].pl[0].ride && !node[0].pl[node[1].slot].ride, "the host rides: %d karts", on_karts(&node[0], seat));
+    same_seats("the host rides");
+}
+/* eight karts of two consoles, then everybody changes their mind at random for a while: the seats must always add up */
+static void ride_full_test(double loss) {
+    printf("sharing karts: sixteen consoles, loss %.0f%%\n", loss * 100);
+    sixteen_lobby();
+    nn = 17, on_init(&node[16], (OnIO){send_cb, now_of, &ctx[16]}, "late", 0xABCDu), on_join(&node[16], (OnAddr){1, ON_PORT}), step_ms(800, true);
+    CHECK(node[16].state == ON_FAILED && node[16].reason == ON_REJ_FULL, "a seventeenth console: %s", on_state_name(node[16].state));
+    nn = 16;
+    static const char *const LAY[5] = {"1", "11", "2", "12", "1111"};
+    g_loss = loss;
+    for (int i = 0; i < 400; i++) {
+        const int k = (int)(rnd() % 16);
+        if (rnd() % 2) on_ride(&node[k], rnd() % 4 ? ON_RIDE(rnd() % 16, rnd() % 2) : 0);
+        else choose(k, LAY[rnd() % 5], rnd() % 2);
+        if (i % 40 != 39) { step_ms((int)(rnd() % 60), true); continue; }
+        g_loss = 0, step_ms(1500, true), g_loss = loss;
+        OnSeat seat[ON_MAX_KARTS];
+        CHECK(on_karts(&node[0], seat) <= 8 && on_people(&node[0]) <= 16, "round %d: %d karts, %d people", i, on_karts(&node[0], seat), on_people(&node[0]));
+        same_seats("shuffle");
+    }
+    g_loss = 0;
+}
+/* a race of shared karts: every rider's input reaches every console, the owner reports the kart; at frame 200 one owner leaves and the
+ * player left in the kart reports it from then on; back in the lobby that player has a kart */
+static void ride_race_test(double loss, uint64_t lat, uint64_t jit) {
+    printf("sharing karts: a race of sixteen, loss %.0f%%\n", loss * 100);
+    sixteen_lobby();
+    g_loss = loss, g_lat_ms = lat, g_jit_ms = jit;
+    const int delay = 6;
+    CHECK(on_host_start(&node[0]), "ride race: host starts");
+    step_ms(2500, true);
+    same_seats("at the start");
+    for (int k = 0; k < nn; k++) on_loaded(&node[k]);
+    step_ms(2500, true);
+    const OnSeat gone = node[0].rseat[3];
+    const int quitter = slot_node(gone.console);
+    const uint64_t tx0 = node[0].tx;
+    int exact = 0, other = 0, wrong = 0, late_reports = 0;
+    for (int f = 0; f < 400; f++) {
+        if (f == 200) on_quit_race(&node[quitter]);
+        for (int k = 0; k < nn; k++) {
+            if (!on_in_race(&node[k])) continue;
+            OnPad pads[ON_CONSOLE_PADS] = {0};
+            expect_pad(&pads[0], node[k].slot, 0, f);
+            on_input_local(&node[k], (uint32_t)(f + delay), pads);
+            for (int c = 0; c < node[k].rnk; c++)
+                if (on_reporter(&node[k], c) == node[k].slot) { uint8_t st[24]; memset(st, node[k].slot, sizeof st); on_state_local(&node[k], c, (uint32_t)f, st, sizeof st); }
+        }
+        step_ms(16, true); step_ms(1, false);
+        for (int k = 0; k < nn; k++) {
+            if (!on_in_race(&node[k])) continue;
+            for (int c = 0; c < node[k].rnk; c++) {
+                const OnSeat *s = &node[k].rseat[c];
+                for (int r = 0; r < s->pads && f >= delay; r++) {
+                    if (s->rcon[r] == gone.console && f >= 200) continue;
+                    OnInput in; bool ex; OnPad want;
+                    expect_pad(&want, s->rcon[r], 0, f - delay);
+                    if (!on_input_get(&node[k], s->rcon[r], (uint32_t)f, &in, &ex) || !ex) { other++; continue; }
+                    exact++;
+                    if (memcmp(&in.p[s->rpad[r]], &want, sizeof want)) wrong++;
+                }
+                uint32_t sf; uint8_t st[ON_STATE_MAX]; int sl;
+                while (on_state_get(&node[k], c, &sf, st, &sl)) if (c == 3 && f > 260) { if (st[0] == gone.rcon[1]) late_reports++; else wrong++; }
+            }
+        }
+    }
+    printf("  inputs: %d exact, %d not, %d wrong; the host sent %.0f datagrams a second\n", exact, other, wrong, (double)(node[0].tx - tx0) / (400 * 17 / 1000.0));
+    CHECK(wrong == 0, "ride race: %d wrong", wrong);
+    CHECK(loss > 0 ? other * 33 < exact : other == 0, "ride race: %d inputs not there", other);
+    CHECK(late_reports > 1000, "ride race: the player left in the kart reported it %d times", late_reports);
+    for (int k = 0; k < nn; k++) if (on_in_race(&node[k])) on_end_race(&node[k]);
+    g_loss = 0, step_ms(2000, true);
+    CHECK(on_count(&node[0]) == 16, "ride race: %d consoles back", on_count(&node[0]));
+    same_seats("after the race");
 }
 
 static void reject_test(void) {
@@ -316,6 +484,35 @@ static void quit_test(int consoles, int who, double loss, uint64_t lat, uint64_t
     }
 }
 
+/* The host ends the race for everyone: in it itself, or after it left (the hub). Every guest hears of it, is back in the lobby, and the next race starts. */
+static void end_test(int consoles, bool left_first, double loss, uint64_t lat, uint64_t jit) {
+    static const char *const ones[8] = {"1", "1", "1", "1", "1", "1", "1", "1"};
+    printf("end: %d consoles, the host %s, loss %.0f%%\n", consoles, left_first ? "in the lobby" : "in the race", loss * 100);
+    lobby_test(ones, consoles, loss, lat, jit);
+    CHECK(!on_host_end(&node[0]), "end: no race to end in the lobby");
+    for (int round = 0; round < 2; round++) {
+        CHECK(on_host_start(&node[0]), "end: host starts race %d", round);
+        step_ms(1500, true);
+        for (int k = 0; k < nn; k++) on_loaded(&node[k]);
+        step_ms(2500, true);
+        for (int k = 0; k < nn; k++) CHECK(node[k].state == ON_RACE && !on_host_over(&node[k]), "end: node %d races (%s)", k, on_state_name(node[k].state));
+        CHECK(!on_host_end(&node[1]), "end: a guest cannot");
+        if (left_first) on_quit_race(&node[0]), step_ms(1000, true);
+        CHECK(on_host_end(&node[0]) && node[0].state == ON_LOBBY_HOST, "end: the host is in the lobby");
+        step_ms(1000, true); /* (well before the 3 s of on_host_over's fallback) */
+        for (int k = 1; k < nn; k++) { CHECK(on_host_over(&node[k]), "end: node %d was told", k); on_quit_race(&node[k]); }
+        step_ms(2500, true);
+        for (int k = 0; k < nn; k++) {
+            CHECK(node[k].state == (k ? ON_LOBBY_CLIENT : ON_LOBBY_HOST) && !node[k].race_live, "end: node %d in the lobby (%s)", k, on_state_name(node[k].state));
+            OnKart kt = node[k].pl[node[k].slot].k[0];
+            on_select(&node[k], &kt, 1, true);
+        }
+        step_ms(2000, true);
+        CHECK(on_all_ready(&node[0]) && on_count(&node[0]) == nn, "end: all ready again (%d in)", on_count(&node[0]));
+    }
+}
+
+static void sixteen_lobby(void);
 /* The race's lockstep as online_game.c runs it: a console sends its input for frame f + delay once, then holds frame f until everyone's input
  * for it is in. `burst`: the whole link is dead for that many ms every 700 ms (a Wi-Fi hiccup). A frame held more than a second is one the game
  * would guess, which parts the consoles for good (2026-12-13: with every console waiting, nobody sent anything again) */
@@ -323,7 +520,8 @@ static void lockstep_test(int consoles, double loss, int burst, bool resend) {
     static const char *const ones[8] = {"1", "1", "1", "1", "1", "1", "1", "1"};
     const int delay = 3, frames = 900;
     printf("lockstep: %d consoles, loss %.0f%%, %d ms bursts%s\n", consoles, loss * 100, burst, resend ? "" : ", no resend");
-    lobby_test(ones, consoles, 0, 4, 0);
+    if (consoles == 16) sixteen_lobby();
+    else lobby_test(ones, consoles, 0, 4, 0);
     CHECK(on_host_start(&node[0]), "lockstep: host starts");
     step_ms(1500, true);
     for (int k = 0; k < nn; k++) on_loaded(&node[k]);
@@ -436,12 +634,22 @@ int main(void) {
     quit_test(8, 0, 0.10, 20, 10);
     quit_test(2, 1, 0, 4, 0);
     quit_test(3, -1, 0, 4, 0);
+    end_test(3, false, 0, 4, 0);
+    end_test(3, true, 0, 4, 0);
+    end_test(8, false, 0.10, 20, 10);
+    end_test(8, true, 0.10, 20, 10);
     lockstep_test(2, 0.05, 60, false);
     lockstep_test(2, 0.05, 60, true);
     lockstep_test(2, 0.20, 120, true);
     lockstep_test(8, 0.05, 80, true);
     full_test();
     reject_test();
+    ride_lobby_test();
+    ride_full_test(0);
+    ride_full_test(0.10);
+    ride_race_test(0, 4, 0);
+    ride_race_test(0.10, 20, 10);
+    lockstep_test(16, 0.05, 80, true);
     printf(fails ? "\n%d CHECKS FAILED\n" : "\nall checks passed\n", fails);
     return fails != 0;
 }

@@ -450,7 +450,7 @@ void settings_save(void) {
             "docked_res=%d\nprofiler=%d\nmod=%s\nhandheld_res=%d\nhud_hide=%u\nhud_style=%d\nspeed_kmh=%d\ncamera_view=%d\ndriver_eye_up=%d\ndriver_eye_forward=%d\ndriver_tilt=%d\nkart_add_up=%d\nkart_add_forward=%d\nkart_add_tilt=%d\nany_kart=%d\n", g_set.wide, g_set.show_fps,
             g_set.logging, g_set.rumble, g_set.unlock_all, g_set.hd_textures, g_set.fov[0], g_set.fov[1], g_set.aniso, g_set.border, g_set.docked_res,
             g_set.profiler, g_set.mod, g_set.handheld_res, g_set.hud_hide, g_set.hud_style, g_set.speed_kmh, g_set.camera, g_set.drv_up, g_set.drv_forward, g_set.drv_tilt, g_set.kart_up, g_set.kart_forward, g_set.kart_tilt, g_set.any_kart);
-    fprintf(f, "ultrawide=%d\nsupersampling=%d\nsharpen=%d\nskip_intro=%d\n", g_set.ultra, g_set.ssaa, g_set.sharpen, g_set.skip_intro); /* PC only: the Switch keeps it as it is */
+    fprintf(f, "ultrawide=%d\nsupersampling=%d\nsharpen=%d\nskip_intro=%d\n", g_set.ultra, g_set.ssaa, g_set.sharpen, g_set.skip_intro); /* the first three PC only: the Switch keeps them as they are */
     fprintf(f, "gpu_test=%d\nshow_ping=%d\n", g_set.gpu_test, g_set.show_ping);
     fprintf(f, "language=%s\n", LANG_NAMES[g_set.language > 0 && g_set.language < LANG_COUNT ? g_set.language : 0]);
     fprintf(f, "menu_hold=%d\n", g_set.menu_hold);
@@ -833,7 +833,7 @@ static const char *hud_value(void) {
 }
 static const char *FOV_NAMES[5] = {"NORMAL", "WIDE", "WIDER", "WIDEST", "WIDEEE"};
 static const char *ANISO_NAMES[5] = {"NORMAL", "2X", "4X", "8X", "16X"};
-enum { D_FPS, D_PING, D_LOG, D_PROF, D_GPUTEST, D_CLOCKS, D_BACK, D_COUNT };
+enum { D_FPS, D_PING, D_LOG, D_PROF, D_GPUTEST, D_CLOCKS, D_INTRO, D_BACK, D_COUNT };
 static const char *AA_NAMES[3] = {"OFF", "2X", "4X"};
 static const char *FPS_NAMES[3] = {"OFF", "FPS", "FPS + TIMES"};
 static const char *RUMBLE_NAMES[3] = {"OFF", "LOW", "HIGH"};
@@ -997,7 +997,7 @@ static bool s_onl_was_starting;
 static bool onl_input(uint64_t down, uint64_t held);
 static void onl_input_extra(int pad, uint64_t down);
 static void onl_draw(int w, int h);
-static void onl_overlay(int w, int h, const char *banner, bool quit_ask, int sel);
+static void onl_overlay(int w, int h, const char *banner, bool quit_ask, bool host, bool ends, int sel);
 static void onl_cover(int w, int h);
 static bool onl_wipe_on(void);
 static void onl_wipe(int w, int h);
@@ -1180,6 +1180,7 @@ static bool menu_input_real(const uint64_t down_[4], const uint64_t held_[4], bo
         case D_PROF: g_set.profiler = !g_set.profiler; settings_save(); break;
         case D_GPUTEST: g_set.gpu_test = !g_set.gpu_test; settings_save(); break;
         case D_CLOCKS: g_set.game_clocks = !g_set.game_clocks; settings_save(); break;
+        case D_INTRO: g_set.skip_intro = !g_set.skip_intro; settings_save(); break;
         case D_BACK: if (ok) s_page = PAGE_MAIN; break;
         }
         return true;
@@ -1832,7 +1833,8 @@ void menu_draw(int w, int h, float fps, const char *perf) {
     bool ink = !s_open && ink_on();
     const char *onl_banner = s_open ? NULL : onlui_banner(); /* an online session taking the game to the race */
     int quit_sel = 0;
-    const bool quit_ask = !s_open && onlui_quit_prompt(&quit_sel); /* + in an online race */
+    bool quit_host = false, quit_ends = false;
+    const bool quit_ask = !s_open && onlui_quit_prompt(&quit_sel, &quit_host, &quit_ends); /* + in an online race */
     const bool cover = !s_open && onlui_returning(); /* on the way back to the lobby: the title screen hidden */
     const bool wipe = !s_open && onl_wipe_on(); /* the checkered flag across the screen as a race starts */
     const bool ping_on = !s_open && g_set.show_ping && !g_set.show_fps;
@@ -1856,7 +1858,7 @@ void menu_draw(int w, int h, float fps, const char *perf) {
     }
 
     if (cover) onl_cover(w, h);
-    if (onl_banner || quit_ask) onl_overlay(w, h, onl_banner, quit_ask, quit_sel);
+    if (onl_banner || quit_ask) onl_overlay(w, h, onl_banner, quit_ask, quit_host, quit_ends, quit_sel);
     if (wipe) onl_wipe(w, h);
     if (g_set.show_fps) {
         char s[32];
@@ -2263,9 +2265,9 @@ void menu_draw(int w, int h, float fps, const char *perf) {
                    : at == HU_COINS   ? "THE COINS YOU HOLD, WHEN COINS ARE ON (GAME > COINS)"
                                       : "ON OR OFF";
         } else if (s_page == PAGE_DEBUG) {
-            static const char *labels[D_COUNT] = {"SHOW FPS", "NET LATENCY", "LOGGING", "PROFILER", "GPU TEST", "CLOCKS", "BACK"};
+            static const char *labels[D_COUNT] = {"SHOW FPS", "NET LATENCY", "LOGGING", "PROFILER", "GPU TEST", "CLOCKS", "SKIP INTRO", "BACK"};
             const char *values[D_COUNT] = {FPS_NAMES[g_set.show_fps % 3], g_set.show_ping ? "ON" : "OFF", LOG_NAMES[(unsigned)g_set.logging % LOG_MODES], g_set.profiler ? "ON" : "OFF", g_set.gpu_test ? "ON" : "OFF",
-                                           g_set.game_clocks ? "GAME" : "SYSTEM", NULL};
+                                           g_set.game_clocks ? "GAME" : "SYSTEM", g_set.skip_intro ? "ON" : "OFF", NULL};
             const int n = shown_rows(PAGE_DEBUG), cur = row_item(PAGE_DEBUG, s_sel[PAGE_DEBUG]);
             for (int r = 0; r < n; r++, ry += rh) {
                 int i = row_item(PAGE_DEBUG, r);
@@ -2276,6 +2278,7 @@ void menu_draw(int w, int h, float fps, const char *perf) {
                    : cur == D_LOG    ? SW_PC("DEBUG LOGS ON THE SD CARD, FOR BUG REPORTS", "DEBUG LOGS IN THE LOGS FOLDER, FOR BUG REPORTS")
                    : cur == D_PROF   ? "PERFORMANCE PROFILE FOR BUG REPORTS, FROM THE NEXT START"
                    : cur == D_GPUTEST ? "COMPARES GPU SETTINGS IN RACES. NEEDS LOGGING. NEXT START"
+                   : cur == D_INTRO ? "STRAIGHT TO THE TITLE: NO LOGOS OR OPENING MOVIE. FROM THE NEXT START"
                    : cur == D_CLOCKS ? (g_set.game_clocks ? "HANDHELD GPU 460 MHZ, FASTER LOADING. FROM THE NEXT START"
                                                                         : "LEFT TO THE SYSTEM OR AN OVERCLOCK TOOL. FROM THE NEXT START")
                                                    : "B: BACK";

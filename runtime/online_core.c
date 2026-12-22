@@ -9,7 +9,7 @@
 
 enum {
     T_FIND = 1, T_HOSTINFO, T_JOIN, T_ACCEPT, T_REJECT, T_LOBBY, T_SEL, T_START, T_START_ACK, T_READY, T_GO, T_GO_ACK,
-    T_INPUT, T_STATE, T_PING, T_PONG, T_LEAVE, T_OUT, T_GONE
+    T_INPUT, T_STATE, T_PING, T_PONG, T_LEAVE, T_OUT, T_GONE, T_BUNDLE, T_END
 };
 #define HDR 8
 #define FRAME_NS 16666667ull
@@ -46,6 +46,23 @@ static void send_clients(OnNode *n, const uint8_t *buf, const uint8_t *end, int 
     for (int s = 1; s < ON_MAX_SLOTS; s++)
         if (n->pl[s].used && s != except) send_to(n, n->addr[s], buf, end);
 }
+/* Host: a datagram every client gets, put with the others that go out together. With 16 consoles each input and kart state on its own
+ * would be some 20000 datagrams a second. `origin` (whose it is) gets it back and ignores it; -1: the host's own. */
+void on_flush(OnNode *n) {
+    if (!n->nbun) return;
+    send_clients(n, n->bun, n->bun + n->nbun, -1);
+    n->nbun = 0;
+}
+static void relay(OnNode *n, const uint8_t *d, int len, int origin) {
+    bool any = false;
+    for (int s = 1; s < ON_MAX_SLOTS; s++) any = any || (n->pl[s].used && s != origin);
+    if (!any || len < HDR || HDR + 2 + len > (int)sizeof n->bun) return;
+    if (n->nbun + 2 + len > (int)sizeof n->bun) on_flush(n);
+    if (!n->nbun) n->nbun = (int)(begin(n, n->bun, T_BUNDLE) - n->bun);
+    uint8_t *p = n->bun + n->nbun;
+    p16(&p, (unsigned)len), pn(&p, d, len);
+    n->nbun = (int)(p - n->bun);
+}
 static void name_copy(char *d, const char *s) {
     size_t l = s ? strlen(s) : 0;
     memset(d, 0, ON_NAME);
@@ -54,7 +71,7 @@ static void name_copy(char *d, const char *s) {
 
 static void kart_default(OnPlayer *q) {
     q->nk = 1;
-    q->k[0] = (OnKart){1, {0, 1}, 0};
+    q->k[0] = (OnKart){1, {0, 1}, 0, 7};
 }
 
 int on_pads(const OnPlayer *q) {
@@ -81,37 +98,96 @@ static void karts_trim(OnPlayer *q, int room) {
 static int karts_others(const OnNode *n, int slot) {
     int c = 0;
     for (int s = 0; s < ON_MAX_SLOTS; s++)
-        if (s != slot && n->pl[s].used) c += n->pl[s].nk;
+        if (s != slot && n->pl[s].used && !n->pl[s].ride) c += n->pl[s].nk;
     return c;
+}
+
+/* ---- two consoles in one kart ---- */
+bool on_seat_open(const OnNode *n, uint8_t ride, int who) {
+    if (!ride) return false;
+    const int s = ON_RIDE_SLOT(ride), l = ON_RIDE_LOCAL(ride);
+    if (s >= ON_MAX_SLOTS || s == who) return false;
+    const OnPlayer *q = &n->pl[s];
+    if (!q->used || q->ride || l >= q->nk || q->k[l].pads != 1) return false;
+    for (int i = 0; i < ON_MAX_SLOTS; i++)
+        if (i != who && n->pl[i].used && n->pl[i].ride == ride) return false;
+    return true;
+}
+bool on_kart_room(const OnNode *n, int who) { return karts_others(n, who) < ON_MAX_KARTS; }
+static uint8_t first_open(const OnNode *n, int who) {
+    for (int s = 0; s < ON_MAX_SLOTS; s++)
+        for (int l = 0; l < ON_CONSOLE_PADS; l++)
+            if (on_seat_open(n, ON_RIDE(s, l), who)) return ON_RIDE(s, l);
+    return 0;
+}
+/* Host: everyone who sits in somebody's kart still has that seat, or gets a kart of their own. A kart that went away left its place in the
+ * race, so its rider goes first; only a kart whose owner now brings two riders can leave nowhere to go, and the owner's second one gives way. */
+static void settle(OnNode *n) {
+    for (int pass = 0; pass < 2; pass++)
+        for (int r = 0; r < ON_MAX_SLOTS; r++) {
+            OnPlayer *q = &n->pl[r];
+            if (!q->used || !q->ride || on_seat_open(n, q->ride, r)) continue;
+            OnPlayer *o = &n->pl[ON_RIDE_SLOT(q->ride)];
+            const int l = ON_RIDE_LOCAL(q->ride);
+            const bool there = o->used && !o->ride && l < o->nk;
+            if (!pass && there) continue;
+            if (on_kart_room(n, r)) q->ride = 0, q->ready = false;
+            else if (there && o->k[l].pads == 2) o->k[l].pads = 1;
+            else q->ride = first_open(n, r), q->ready = false;
+        }
+}
+/* Host: console s wants this. A seat that is taken is not given, and a race full of karts leaves a seat only. */
+static void host_take(OnNode *n, int s, OnPlayer want) {
+    const uint8_t had = n->pl[s].used ? n->pl[s].ride : 0;
+    if (want.ride && !on_seat_open(n, want.ride, s)) want.ride = on_seat_open(n, had, s) ? had : 0;
+    if (!want.ride && !on_kart_room(n, s)) want.ride = on_seat_open(n, had, s) ? had : first_open(n, s);
+    if (!want.nk) kart_default(&want);
+    if (want.ride) want.nk = 1, want.k[0].pads = 1;
+    karts_trim(&want, want.ride ? 1 : ON_MAX_KARTS - karts_others(n, s));
+    n->pl[s] = want;
+    settle(n);
 }
 
 int on_karts(const OnNode *n, OnSeat seat[ON_MAX_KARTS]) {
     int k = 0;
     for (int s = 0; s < ON_MAX_SLOTS; s++) {
         const OnPlayer *q = &n->pl[s];
-        if (!q->used) continue;
+        if (!q->used || q->ride) continue;
         int pad = 0;
         for (int i = 0; i < q->nk && i < ON_CONSOLE_PADS && k < ON_MAX_KARTS; i++, k++) {
-            seat[k] = (OnSeat){(uint8_t)s, (uint8_t)i, q->k[i].pads, (uint8_t)pad};
+            seat[k] = (OnSeat){(uint8_t)s, (uint8_t)i, q->k[i].pads, (uint8_t)pad, {(uint8_t)s, (uint8_t)s}, {(uint8_t)pad, (uint8_t)(pad + 1)}};
             pad += q->k[i].pads;
+            for (int r = 0; r < ON_MAX_SLOTS && seat[k].pads == 1; r++) /* another console's player in the second seat */
+                if (r != s && n->pl[r].used && n->pl[r].ride == ON_RIDE(s, i)) seat[k].pads = 2, seat[k].rcon[1] = (uint8_t)r, seat[k].rpad[1] = 0;
         }
     }
     return k;
 }
+OnKart on_seat_kart(const OnNode *n, const OnSeat *s) {
+    OnKart k = n->pl[s->console].k[s->local % ON_CONSOLE_PADS];
+    k.pads = s->pads;
+    if (on_shared(s)) k.driver[1] = n->pl[s->rcon[1]].k[0].driver[0], k.open = (uint8_t)((k.open & 5) | (n->pl[s->rcon[1]].k[0].open & 1) << 1);
+    return k;
+}
+int on_people(const OnNode *n) {
+    int c = 0;
+    for (int s = 0; s < ON_MAX_SLOTS; s++) c += n->pl[s].used ? on_pads(&n->pl[s]) : 0;
+    return c;
+}
 
 static void p_karts(uint8_t **p, const OnPlayer *q) {
-    p8(p, q->nk);
-    for (int i = 0; i < ON_CONSOLE_PADS; i++) p8(p, q->k[i].pads), p8(p, q->k[i].driver[0]), p8(p, q->k[i].driver[1]), p8(p, q->k[i].kart);
+    p8(p, q->nk), p8(p, q->ride);
+    for (int i = 0; i < ON_CONSOLE_PADS; i++) p8(p, q->k[i].pads), p8(p, q->k[i].driver[0]), p8(p, q->k[i].driver[1]), p8(p, q->k[i].kart), p8(p, q->k[i].open);
 }
 static void g_karts(const uint8_t **q, OnPlayer *pl) {
-    pl->nk = (uint8_t)g8(q);
+    pl->nk = (uint8_t)g8(q), pl->ride = (uint8_t)g8(q);
     if (pl->nk > ON_CONSOLE_PADS) pl->nk = ON_CONSOLE_PADS;
     for (int i = 0; i < ON_CONSOLE_PADS; i++) {
         OnKart *k = &pl->k[i];
-        k->pads = (uint8_t)g8(q), k->driver[0] = (uint8_t)g8(q), k->driver[1] = (uint8_t)g8(q), k->kart = (uint8_t)g8(q);
+        k->pads = (uint8_t)g8(q), k->driver[0] = (uint8_t)g8(q), k->driver[1] = (uint8_t)g8(q), k->kart = (uint8_t)g8(q), k->open = (uint8_t)(g8(q) & 7);
     }
 }
-#define KARTS_BYTES (1 + 4 * ON_CONSOLE_PADS)
+#define KARTS_BYTES (2 + 5 * ON_CONSOLE_PADS)
 
 const char *on_state_name(OnState s) {
     static const char *const nm[] = {"idle", "lobby (host)", "joining", "lobby (client)", "loading", "race", "failed"};
@@ -175,7 +251,7 @@ void on_leave(OnNode *n) {
     if (n->host) send_clients(n, b, p, -1);
     else if (n->state != ON_IDLE && n->state != ON_FAILED && n->state != ON_JOINING) send_to(n, n->addr[0], b, p);
     n->state = ON_IDLE;
-    n->slot = -1;
+    n->slot = -1, n->nbun = 0;
     memset(n->pl, 0, sizeof n->pl);
 }
 
@@ -185,10 +261,9 @@ int on_count(const OnNode *n) {
     return c;
 }
 bool on_all_ready(const OnNode *n) {
-    OnSeat seat[ON_MAX_KARTS];
     for (int i = 0; i < ON_MAX_SLOTS; i++)
         if (n->pl[i].used && !n->pl[i].ready) return false;
-    return on_count(n) >= 2 && on_karts(n, seat) >= 2;
+    return on_count(n) >= 2; /* (two consoles in one kart is a race when the computer drives the others: online_game.c field_ok) */
 }
 
 int on_broadcast_list(const uint32_t *ip, const uint32_t *mask, int n, uint32_t *out, int max, uint32_t *own) {
@@ -210,7 +285,7 @@ int on_broadcast_list(const uint32_t *ip, const uint32_t *mask, int n, uint32_t 
 /* ---- lobby ---- */
 
 static void send_lobby(OnNode *n, int only) {
-    uint8_t b[600], *p = begin(n, b, T_LOBBY);
+    uint8_t b[HDR + 1 + ON_CFG + ON_MAX_SLOTS * (4 + ON_NAME + KARTS_BYTES)], *p = begin(n, b, T_LOBBY);
     p8(&p, n->lobby_ver);
     pn(&p, n->cfg, ON_CFG);
     for (int s = 0; s < ON_MAX_SLOTS; s++) {
@@ -230,11 +305,24 @@ void on_select(OnNode *n, const OnKart *karts, int nk, bool ready) {
     OnPlayer *q = &n->pl[n->slot], c = *q;
     c.nk = (uint8_t)(nk > ON_CONSOLE_PADS ? ON_CONSOLE_PADS : nk);
     memcpy(c.k, karts, sizeof c.k[0] * c.nk);
-    karts_trim(&c, n->host ? ON_MAX_KARTS - karts_others(n, n->slot) : ON_CONSOLE_PADS);
+    if (c.ride) c.nk = 1, c.k[0].pads = 1; /* (a seat in somebody's kart is one player's) */
+    karts_trim(&c, n->host && !c.ride ? ON_MAX_KARTS - karts_others(n, n->slot) : ON_CONSOLE_PADS);
     if (q->used && q->ready == ready && q->nk == c.nk && !memcmp(q->k, c.k, sizeof c.k)) return;
-    *q = c, q->used = true, q->ready = ready;
-    if (n->host) lobby_changed(n);
-    else n->sel_seq[n->slot]++, n->sel_pending = true, n->t_lobby = 0;
+    c.used = true, c.ready = ready;
+    if (n->host) host_take(n, n->slot, c), lobby_changed(n);
+    else *q = c, n->sel_seq[n->slot]++, n->sel_pending = true, n->t_lobby = 0;
+}
+
+bool on_ride(OnNode *n, uint8_t ride) {
+    if ((n->state != ON_LOBBY_HOST && n->state != ON_LOBBY_CLIENT) || n->slot < 0) return false;
+    if (ride ? !on_seat_open(n, ride, n->slot) : !on_kart_room(n, n->slot)) return false;
+    OnPlayer *q = &n->pl[n->slot], c = *q;
+    if (c.ride == ride) return true;
+    c.ride = ride, c.used = true, c.ready = false;
+    if (ride) c.nk = 1, c.k[0].pads = 1;
+    if (n->host) host_take(n, n->slot, c), lobby_changed(n);
+    else *q = c, n->sel_seq[n->slot]++, n->sel_pending = true, n->t_lobby = 0; /* (the host has the last word: its lobby comes back) */
+    return true;
 }
 
 void on_set_cfg(OnNode *n, const uint8_t cfg[ON_CFG]) {
@@ -245,7 +333,7 @@ void on_set_cfg(OnNode *n, const uint8_t cfg[ON_CFG]) {
 
 /* ---- race start ---- */
 static void send_start(OnNode *n, int s) {
-    uint8_t b[600], *p = begin(n, b, T_START);
+    uint8_t b[HDR + 2 + ON_CFG + ON_MAX_SLOTS * (1 + ON_NAME + KARTS_BYTES)], *p = begin(n, b, T_START);
     p16(&p, n->race_id);
     pn(&p, n->cfg, ON_CFG);
     for (int i = 0; i < ON_MAX_SLOTS; i++) {
@@ -260,29 +348,48 @@ static void race_snapshot(OnNode *n) {
     n->rnk = on_karts(n, n->rseat);
     n->rused = 0;
     for (int s = 0; s < ON_MAX_SLOTS; s++)
-        if (n->pl[s].used) n->rused |= (uint8_t)(1u << s);
+        if (n->pl[s].used) n->rused |= (uint16_t)(1u << s);
     n->gone = 0, n->race_live = false;
     memset(n->gone_from, 0, sizeof n->gone_from);
 }
 
 bool on_gone(const OnNode *n, int slot) { return slot >= 0 && slot < ON_MAX_SLOTS && (n->gone >> slot & 1); }
+int on_reporter(const OnNode *n, int kart) {
+    if (kart < 0 || kart >= n->rnk) return 0;
+    const OnSeat *s = &n->rseat[kart];
+    return on_shared(s) && on_gone(n, s->console) ? s->rcon[1] : s->console;
+}
 bool on_in_race(const OnNode *n) { return (n->state == ON_LOADING || n->state == ON_RACE) && !on_gone(n, n->slot); }
 
 static void set_gone(OnNode *n, int slot, uint32_t from) {
     if (slot < 0 || slot >= ON_MAX_SLOTS || on_gone(n, slot)) return;
-    n->gone |= (uint8_t)(1u << slot), n->gone_from[slot] = from, n->t_gone = 0;
+    n->gone |= (uint16_t)(1u << slot), n->gone_from[slot] = from, n->t_gone = 0;
 }
 
 static void send_gone(OnNode *n) {
-    uint8_t b[64], *p = begin(n, b, T_GONE);
-    p16(&p, n->race_id), p8(&p, n->gone);
+    uint8_t b[HDR + 4 + 4 * ON_MAX_SLOTS], *p = begin(n, b, T_GONE);
+    p16(&p, n->race_id), p16(&p, n->gone);
     for (int s = 0; s < ON_MAX_SLOTS; s++) p32(&p, n->gone_from[s]);
     send_clients(n, b, p, -1);
 }
 
+static void send_end(OnNode *n) {
+    uint8_t b[16], *p = begin(n, b, T_END);
+    p16(&p, n->race_id);
+    send_clients(n, b, p, -1);
+    n->t_end_sent = now(n);
+}
+bool on_host_end(OnNode *n) {
+    if (!n->host || n->state != ON_RACE) return false;
+    on_end_race(n);
+    n->t_ended = now(n);
+    send_end(n);
+    return true;
+}
+
 bool on_host_start(OnNode *n) {
     if (!n->host || n->state != ON_LOBBY_HOST || !on_all_ready(n)) return false;
-    n->race_id++;
+    n->race_id++, n->t_ended = 0;
     n->state = ON_LOADING, n->go_host_ns = 0, n->got_go = false, n->t_start = now(n);
     memset(n->loaded, 0, sizeof n->loaded);
     memset(n->started_ack, 0, sizeof n->started_ack);
@@ -359,7 +466,7 @@ static void send_input(OnNode *n, int slot_of, const OnInput *ring, uint32_t top
     }
     *cp = (uint8_t)cnt;
     if (!cnt) return;
-    if (n->host) send_clients(n, b, p, to_slot_except);
+    if (n->host) relay(n, b, (int)(p - b), to_slot_except), on_flush(n);
     else send_to(n, n->addr[0], b, p);
 }
 
@@ -368,6 +475,7 @@ void on_input_reset(OnNode *n) {
     memset(n->in_any, 0, sizeof n->in_any), memset(n->in, 0, sizeof n->in), memset(n->in_contig, 0, sizeof n->in_contig);
     memset(n->mine, 0, sizeof n->mine), n->mine_any = false;
     n->t_over0 = n->t_over1 = 0;
+    n->ended = false, n->t_ended = 0;
 }
 
 void on_input_local(OnNode *n, uint32_t frame, const OnPad pads[ON_CONSOLE_PADS]) {
@@ -409,7 +517,7 @@ void on_state_local(OnNode *n, int kart, uint32_t frame, const void *d, int len)
     uint8_t b[96], *p = begin(n, b, T_STATE);
     p16(&p, n->race_id), p32(&p, frame), p8(&p, kart), p8(&p, len);
     pn(&p, d, len);
-    if (n->host) send_clients(n, b, p, -1);
+    if (n->host) relay(n, b, (int)(p - b), -1); /* (goes out with this frame's input) */
     else send_to(n, n->addr[0], b, p);
 }
 
@@ -472,8 +580,7 @@ void on_packet(OnNode *n, OnAddr from, const void *data, int len) {
     case T_FIND:
         if (n->host && n->state == ON_LOBBY_HOST) {
             uint8_t b[64], *p = begin(n, b, T_HOSTINFO);
-            OnSeat seat[ON_MAX_KARTS];
-            pn(&p, n->name, ON_NAME), p8(&p, on_karts(n, seat)), p8(&p, ON_MAX_KARTS), p8(&p, n->state), p32(&p, n->fp);
+            pn(&p, n->name, ON_NAME), p8(&p, on_people(n)), p8(&p, 2 * ON_MAX_KARTS), p8(&p, n->state), p32(&p, n->fp);
             send_to(n, from, b, p);
         }
         break;
@@ -509,11 +616,13 @@ void on_packet(OnNode *n, OnAddr from, const void *data, int len) {
             if (n->state != ON_LOBBY_HOST) { reject(n, from, ON_REJ_STARTED); break; }
             if (fp != n->fp) { reject(n, from, ON_REJ_CONTENT); break; }
             for (s = 1; s < ON_MAX_SLOTS && n->pl[s].used; s++) {}
-            if (s == ON_MAX_SLOTS || karts_others(n, -1) >= ON_MAX_KARTS) { reject(n, from, ON_REJ_FULL); break; }
+            if (s == ON_MAX_SLOTS || (!on_kart_room(n, -1) && !first_open(n, -1))) { reject(n, from, ON_REJ_FULL); break; }
             memset(&n->pl[s], 0, sizeof n->pl[s]);
             n->pl[s].used = true, n->addr[s] = from, n->last_heard[s] = t, n->sel_seq[s] = 0;
-            kart_default(&n->pl[s]);
             name_copy(n->pl[s].name, nm);
+            OnPlayer want = n->pl[s];
+            kart_default(&want);
+            host_take(n, s, want); /* (eight karts already: it sits down in one with a free seat) */
             lobby_changed(n);
         }
         uint8_t b[16], *p = begin(n, b, T_ACCEPT);
@@ -555,7 +664,7 @@ void on_packet(OnNode *n, OnAddr from, const void *data, int len) {
                 if (!(f & 1)) { fail(n, ON_REJ_KICKED); return; }
             }
             OnPlayer *pl = &n->pl[s];
-            pl->used = f & 1, pl->ready = f >> 1 & 1, pl->ping_ms = (uint16_t)ping, pl->nk = ch.nk;
+            pl->used = f & 1, pl->ready = f >> 1 & 1, pl->ping_ms = (uint16_t)ping, pl->nk = ch.nk, pl->ride = ch.ride;
             memcpy(pl->k, ch.k, sizeof pl->k);
             memcpy(pl->name, nm, ON_NAME);
         }
@@ -569,11 +678,10 @@ void on_packet(OnNode *n, OnAddr from, const void *data, int len) {
         unsigned seq = g8(&q), ready = g8(&q);
         if (seq != n->sel_seq[s]) {
             n->sel_seq[s] = (uint8_t)seq;
-            OnPlayer *pl = &n->pl[s];
-            g_karts(&q, pl);
-            karts_trim(pl, ON_MAX_KARTS - karts_others(n, s));
-            if (!pl->nk) kart_default(pl);
-            pl->ready = ready & 1;
+            OnPlayer want = n->pl[s];
+            g_karts(&q, &want);
+            want.ready = ready & 1;
+            host_take(n, s, want);
             lobby_changed(n);
         }
         break;
@@ -583,7 +691,7 @@ void on_packet(OnNode *n, OnAddr from, const void *data, int len) {
         uint16_t rid = (uint16_t)g16(&q);
         if (n->state == ON_LOADING && rid == n->race_id) { /* a repeat: just answer it */ }
         else if ((n->state == ON_LOBBY_CLIENT && rid != n->race_id) || n->state == ON_LOADING) { /* (not a late copy of the last race's) */
-            n->t_loading = t;
+            n->t_loading = t, n->ended = false, n->t_over0 = n->t_over1 = 0; /* (the last race's end is not this one's) */
             n->race_id = rid, n->state = ON_LOADING, n->got_go = false, n->go_host_ns = 0, n->t_start = t;
             memcpy(n->cfg, q, ON_CFG);
             memset(n->in_any, 0, sizeof n->in_any), memset(n->in, 0, sizeof n->in), memset(n->in_contig, 0, sizeof n->in_contig);
@@ -656,7 +764,7 @@ void on_packet(OnNode *n, OnAddr from, const void *data, int len) {
         }
         if (n->host) { /* relay to the other clients, as received */
             uint8_t b[512];
-            if (len <= (int)sizeof b) { memcpy(b, d, len); send_clients(n, b, b + len, origin); }
+            if (len <= (int)sizeof b) { memcpy(b, d, len); relay(n, b, len, origin); }
         }
         break;
     }
@@ -669,14 +777,23 @@ void on_packet(OnNode *n, OnAddr from, const void *data, int len) {
         if (rid != n->race_id || origin >= ON_MAX_SLOTS || origin == n->slot || l > ON_STATE_MAX || end - q < (int)l) break;
         if (n->host ? find_slot(n, from) != origin : !on_addr_eq(from, n->addr[0])) break;
         /* a console reports its own karts only; the karts past the players' are the computer's, the host's to report */
-        if (kart >= ON_MAX_KARTS || ((int)kart < n->rnk ? n->rseat[kart].console != origin : origin != 0)) break;
+        if (kart >= ON_MAX_KARTS || on_reporter(n, (int)kart) != origin) break;
         if (!n->st[kart].fresh || f >= n->st[kart].frame) {
             n->st[kart].frame = f, n->st[kart].n = (uint8_t)l, n->st[kart].fresh = true;
             memcpy(n->st[kart].d, q, l);
         }
-        if (n->host) { uint8_t b[160]; if (len <= (int)sizeof b) { memcpy(b, d, len); send_clients(n, b, b + len, origin); } }
+        if (n->host) { uint8_t b[160]; if (len <= (int)sizeof b) { memcpy(b, d, len); relay(n, b, len, origin); } }
         break;
     }
+    case T_BUNDLE: /* several of the host's at once */
+        if (n->host || !on_addr_eq(from, n->addr[0])) break;
+        while (end - q >= 2) {
+            const int l = (int)g16(&q);
+            if (l < HDR || end - q < l) break;
+            if (q[4] == T_INPUT || q[4] == T_STATE) on_packet(n, from, q, l);
+            q += l;
+        }
+        break;
     case T_PING: {
         if (end - q < 10) break;
         uint64_t t0 = g64(&q);
@@ -708,20 +825,25 @@ void on_packet(OnNode *n, OnAddr from, const void *data, int len) {
         break;
     }
     case T_GONE: {
-        if (n->host || !on_addr_eq(from, n->addr[0]) || end - q < 3 + 4 * ON_MAX_SLOTS || !on_in_race(n) || g16(&q) != n->race_id) break;
-        unsigned mask = g8(&q);
+        if (n->host || !on_addr_eq(from, n->addr[0]) || end - q < 4 + 4 * ON_MAX_SLOTS || !on_in_race(n) || g16(&q) != n->race_id) break;
+        unsigned mask = g16(&q);
         for (int s = 0; s < ON_MAX_SLOTS; s++) {
             uint32_t f = g32(&q);
             if (mask >> s & 1) set_gone(n, s, f);
         }
         break;
     }
+    case T_END:
+        if (!n->host && on_addr_eq(from, n->addr[0]) && end - q >= 2 && g16(&q) == n->race_id && n->state == ON_RACE) n->ended = true;
+        break;
     case T_LEAVE:
         if (n->host) {
             int s = find_slot(n, from);
             if (s > 0) {
                 if (n->state == ON_RACE || n->state == ON_LOADING) set_gone(n, s, n->in_any[s] ? n->in_top[s] + 1 : 0);
-                n->pl[s].used = false; n->pl[s].ready = false; lobby_changed(n);
+                n->pl[s].used = false; n->pl[s].ready = false;
+                if (n->state == ON_LOBBY_HOST) settle(n);
+                lobby_changed(n);
             }
         } else if (on_addr_eq(from, n->addr[0])) fail(n, ON_REJ_KICKED);
         break;
@@ -750,8 +872,10 @@ void on_poll(OnNode *n) {
             if (n->pl[s].used && t - n->last_heard[s] > silence) {
                 if (racing) set_gone(n, s, n->in_any[s] ? n->in_top[s] + 1 : 0);
                 n->pl[s].used = n->pl[s].ready = false;
+                if (n->state == ON_LOBBY_HOST) settle(n); /* (in a race the seats stay as it started: on_end_race) */
                 lobby_changed(n);
             }
+        on_flush(n);
         if ((n->state == ON_RACE || n->state == ON_LOADING) && n->gone && (!n->t_gone || t - n->t_gone >= RESEND_MS * 1000000ull)) {
             send_gone(n), n->t_gone = t;
             if (on_gone(n, 0) && n->mine_any) send_input(n, 0, n->mine, n->mine_top, -1); /* (my last inputs: nothing later carries them) */
@@ -762,6 +886,8 @@ void on_poll(OnNode *n) {
                 if (n->pl[s].used && (n->rused >> s & 1) && !on_gone(n, s)) left = true;
             if (!left) on_end_race(n);
         }
+        if (n->t_ended && t - n->t_ended > 2000000000ull) n->t_ended = 0; /* (one that missed all of them hears the lobby: on_host_over) */
+        if (n->state == ON_LOBBY_HOST && n->t_ended && t - n->t_end_sent >= RESEND_MS * 1000000ull) send_end(n);
         if (n->state == ON_LOBBY_HOST && (!n->t_lobby || t - n->t_lobby >= LOBBY_MS * 1000000ull)) send_lobby(n, -1), n->t_lobby = t;
         if (n->state == ON_LOADING) {
             if (t - n->t_resend >= RESEND_MS * 1000000ull) {
@@ -800,7 +926,7 @@ void on_poll(OnNode *n) {
         }
         if (n->state == ON_LOBBY_CLIENT && n->sel_pending && (!n->t_lobby || t - n->t_lobby >= 100000000ull)) {
             const OnPlayer *q = &n->pl[n->slot];
-            uint8_t b[32], *p = begin(n, b, T_SEL);
+            uint8_t b[HDR + 2 + KARTS_BYTES], *p = begin(n, b, T_SEL);
             p8(&p, n->sel_seq[n->slot]), p8(&p, q->ready), p_karts(&p, q);
             send_to(n, n->addr[0], b, p);
             n->t_lobby = t;
@@ -830,7 +956,8 @@ void on_end_race(OnNode *n) {
     n->state = n->host ? ON_LOBBY_HOST : ON_LOBBY_CLIENT;
     n->got_go = false, n->go_host_ns = 0, n->t_lobby = 0;
     for (int s = 0; s < ON_MAX_SLOTS; s++) n->pl[s].ready = false;
-    if (n->host) n->lobby_ver++;
+    n->nbun = 0;
+    if (n->host) settle(n), n->lobby_ver++;
     else n->last_heard[0] = n->io.now_ns(n->io.user);
 }
 

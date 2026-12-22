@@ -1166,6 +1166,7 @@ int main(int argc, char **argv) {
     screen("STARTING", NULL, 0.3f);
     if (!render_init()) fatal("GRAPHICS INIT FAILED", "SEE MKDD.LOG");
     hdtex_open(HD_PATH);
+    g_skip_intro = g_set.skip_intro; /* runtime/hle.c boot_skip: straight to the title, as on PC */
     render_shader_cache(CFG_DIR "/shaders.bin", shader_progress);
     if (!machine_boot(disc, &s_boot, err, sizeof err)) {
         rt_log("boot failed: %s", err);

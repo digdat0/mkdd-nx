@@ -504,12 +504,25 @@ void eth_status(EthStatus *st) {
     pmutex_unlock(&s_lock);
 }
 
+/* Test (MKDD_LAN_DELAY=ms): every datagram is taken that much later, as over Wi-Fi, to see what the game's lockstep makes of it (tools/lan_test.ps1 -delay) */
+typedef struct { uint64_t due; struct sockaddr_in from; uint32_t n; uint8_t d[sizeof(Hdr) + FRAME_MAX + 64]; } Late;
+#define LATE_MAX 256u
+static Late *s_late;
+static uint32_t s_late_in, s_late_out, s_late_ms;
+static void late_out(uint64_t now) {
+    while (s_late_out != s_late_in && s_late[s_late_out % LATE_MAX].due <= now) {
+        Late *l = &s_late[s_late_out++ % LATE_MAX];
+        if (!ping_take(l->d, l->n, &l->from)) tunnel_take(l->d, l->n, &l->from);
+    }
+}
+
 static void rx_thread(void *arg) {
     (void)arg;
     static uint8_t d[sizeof(Hdr) + FRAME_MAX + 64];
     unsigned errors = 0;
     for (;;) {
         ping_tick(plat_now_ns());
+        if (s_late) late_out(plat_now_ns());
         struct sockaddr_in from;
         socklen_t fl = sizeof from;
         int n = (int)recvfrom(s_sock, (char *)d, sizeof d, 0, (struct sockaddr *)&from, &fl);
@@ -523,6 +536,13 @@ static void rx_thread(void *arg) {
             if (none) { plat_sleep_ns(1000000); continue; } /* nothing yet: look again in 1 ms */
             if (++errors % 100 == 1) rt_log("eth: receive error (%u)", errors);
             plat_sleep_ns(20000000); /* a network gone (Wi-Fi off): don't spin */
+            continue;
+        }
+        if (s_late) {
+            if (s_late_in - s_late_out >= LATE_MAX) continue; /* full: lost */
+            Late *l = &s_late[s_late_in++ % LATE_MAX];
+            l->due = plat_now_ns() + s_late_ms * 1000000ull, l->from = from, l->n = (uint32_t)n;
+            memcpy(l->d, d, (size_t)n);
             continue;
         }
         if (!ping_take(d, (uint32_t)n, &from)) tunnel_take(d, (uint32_t)n, &from);
@@ -584,6 +604,8 @@ static void tunnel_start(void) {
         s_bcast_net.sin_addr.s_addr = htonl(self | 0xff);
     }
 #endif
+    const char *late = getenv("MKDD_LAN_DELAY");
+    if (late && (s_late_ms = (uint32_t)atoi(late)) != 0 && (s_late = malloc(LATE_MAX * sizeof *s_late))) rt_log("eth: TEST: datagrams taken %u ms late", s_late_ms);
     char a[24] = "none";
     if (g_lan_peer[0] && !parse_peer(g_lan_peer, &s_peer)) rt_log("eth: peer \"%s\" is not a.b.c.d[:port]: not used", g_lan_peer);
     if (s_peer.sin_port) addr_str(&s_peer, a);

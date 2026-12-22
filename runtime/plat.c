@@ -214,6 +214,15 @@ void plat_sleep_ns(uint64_t ns) {
     }
     quit_check();
 #else
+#ifdef _WIN32
+    /* the C library's nanosleep waits for the system clock's tick: 1 ms took 15.6 ms on average (2026-12-21), so every network hop of LAN mode
+     * and Online Party was that much later. The high-resolution timer (Windows 10 1803 and later) takes what was asked for; without it, nanosleep */
+    static __thread HANDLE timer;
+    static __thread bool none;
+    if (!timer && !none) none = !(timer = CreateWaitableTimerExW(NULL, NULL, 2 /* CREATE_WAITABLE_TIMER_HIGH_RESOLUTION */, TIMER_ALL_ACCESS));
+    LARGE_INTEGER due = {.QuadPart = -(LONGLONG)((ns + 99) / 100)};
+    if (timer && due.QuadPart && SetWaitableTimer(timer, &due, 0, NULL, NULL, FALSE) && WaitForSingleObject(timer, INFINITE) == WAIT_OBJECT_0) return;
+#endif
     struct timespec ts = {(time_t)(ns / 1000000000ull), (long)(ns % 1000000000ull)};
     while (nanosleep(&ts, &ts) == -1 && errno == EINTR) {}
 #endif

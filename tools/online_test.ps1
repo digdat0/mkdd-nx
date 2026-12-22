@@ -3,7 +3,7 @@
 # MKDD_PADPLAY scripts (runtime/padrec.c) drive each console's player 1 in the menus; the guest joins by 127.0.0.1.
 # The exes are the ones in each folder (copy build-win\MKDD-NX.exe to both first). Logs: <folder>\logs\mkdd.log.
 param([int]$secs = 90, [string]$hostplay = "", [string]$guestplay = "", [string]$correct = "0.4", [string]$delay = "3",
-      [string]$iso = "E:\MKDD\MKDD.iso", [switch]$noguest, [switch]$lanfirst, [switch]$hostfirst, [switch]$testpad, [string]$testbreak = "", [switch]$ui, [switch]$menu, [switch]$bot, [string]$laps = "", [string]$tricks = "", [string]$rematch = "", [string]$seed = "", [string]$cup = "", [string]$botwait = "", [switch]$trick, [string]$tsecs = "", [string]$battle = "", [string]$bend = "", [switch]$title, [switch]$cpus, [string]$quit = "", [string]$guestlayout = "", [string]$hostdir = "run", [string]$ex = "", [switch]$menuex, [switch]$resetup, [switch]$hostleave, [string]$loss = "", [string]$abort = "", [switch]$force, [switch]$pad2, [switch]$autoready)
+      [string]$iso = "E:\MKDD\MKDD.iso", [switch]$noguest, [switch]$lanfirst, [switch]$hostfirst, [switch]$testpad, [string]$testbreak = "", [switch]$ui, [switch]$menu, [switch]$ride, [switch]$rail, [switch]$picks, [switch]$endlobby, [switch]$couch, [switch]$bot, [string]$laps = "", [string]$tricks = "", [string]$rematch = "", [string]$seed = "", [string]$cup = "", [string]$botwait = "", [switch]$trick, [string]$tsecs = "", [string]$battle = "", [string]$bend = "", [switch]$title, [switch]$cpus, [string]$quit = "", [string]$guestlayout = "", [string]$hostdir = "run", [string]$ex = "", [switch]$menuex, [switch]$resetup, [switch]$hostleave, [string]$loss = "", [string]$abort = "", [switch]$force, [switch]$pad2, [switch]$autoready)
 # -loss percent[,ms]: both consoles drop that share of what they send, and the link is dead for ms of every 700 (a bad Wi-Fi)
 # -abort host|guest (with -ui): that console leaves the session while the first race's course loads; the other must get back to a lobby or the party page
 if ($loss) { $env:MKDD_ONLINE_LOSS = $loss } else { Remove-Item Env:MKDD_ONLINE_LOSS -ErrorAction SilentlyContinue }
@@ -59,10 +59,25 @@ function Start-Console($dir, $mode, $name, $play) {
         # -pad2 (with -guestlayout 11): the guest's second controller picks the second kart's drivers (script letters a d e l w are its A Down Right Left Up)
         if ($pad2) { $guest = "N R A D A F A P D A e a e a b b X" }
         # -autoready: START pressed by a host that never readied, with the guest ready: START readies it and goes at once
+        # -ride (with -menu -cpus): the guest sits down in the host's kart by the PLAYERS row (P1, then WITH HOST), tries to pick the driver (refused) and picks the passenger
+        if ($ride) { $guest = "N R A D A F A P . . . . . . . . . . . . A A c D A . . c b D A c b L A R A R A c A X"; $h = "N c R c A A P $hostPick D A S c D A" }
+        # -picks (with -menu, 2026-12-21: a new lobby still showed Mario, Luigi and the Red Fire): nothing is picked for the player. Both press READY too soon (refused),
+        # the kart before the drivers is not asked for, then pick all three; the host first picked in a lobby it left: the new one is empty again. Pictures all along
+        if ($picks) {
+            $h = "N R A A c D A c R A c R A A c A c b b . . A . . c P X c D A R A R A A A U A A R A A D A S c D A"
+            $guest = "N R A D A F A P X c . . . . . . D A R A R A A c A X"
+            $env:MKDD_ONLINE_NOPICK = "1"
+        }
+        # -rail (with -menu): pictures of the rail's coloured buttons picked, in both halves of their pulse (READY!, START, LEAVE): each must flash
+        if ($rail) { $h = "N c R c A A P $hostPick D A . . . . . . S c . c . c . c D c . c . c . c D c . c . c . c U A" }
         if ($autoready) { $h = "N c R c A A P $hostPick D D A" }
         if ($force) { $h = "N c R c A A P $hostPick D D A . . . . c A"; $guest = "N R A D A F A P D A R A R A b b" }
         # NEXT RACE (both ready by themselves). -resetup: the host walks RACE SETUP first, changing nothing: the cup must go on
         if ($cup -and -not $quit) { $h += $(if ($resetup) { " B D D A A A A S D D A" } else { " B S D D D D A" }) * $(if ($rematch) { [int]$rematch } else { 0 }) }
+        # -couch (with -menu): two people on the host, one kart: the second controller presses A in the lobby (a), picks WITH PLAYER 1 (d a), and the team is confirmed; the guest has a kart of its own
+        if ($couch) { $h = "N R A A P a c d c a . c A R c A c b b D A R A R A A c A . c A S D A" }
+        # -endlobby (with -menu -quit host:frame -guestlayout 11: the guest's two people race on): back in the lobby the host's START reads END RACE; pressed twice, it ends the race for them
+        if ($endlobby) { $h += " B . . D D D D c A c A . . . c" }
         if ($quit -and $rematch) { $h += " B X . . S D D D D A"; $guest += " B X" } # back after leaving: both ready up again, the host starts
         if ($quit -and ($quit -split ':')[0] -eq $mode.Split('=')[0].Replace("join", "guest")) { $env:MKDD_ONLINE_QUIT = ($quit -split ':')[1] }
         # -hostleave (2026-12-14, the Switch froze here): the host, a guest in its lobby, presses START too soon, then B twice, hosts again and leaves
@@ -76,7 +91,7 @@ function Start-Console($dir, $mode, $name, $play) {
         if ($guestlayout -and $mode -ne "host") { $env:MKDD_ONLINE_LAYOUT = $guestlayout }
         if ($mode -eq "host" -and $env:MKDD_HOSTLAYOUT) { $env:MKDD_ONLINE_LAYOUT = $env:MKDD_HOSTLAYOUT } # test: the host's karts too (both consoles with two)
         try { return Start-Process -FilePath (Join-Path $dir "MKDD-NX.exe") -ArgumentList "`"$iso`"", "--play" -WorkingDirectory $dir -PassThru }
-        finally { foreach ($v in "MKDD_ONLINE_LAYOUT", "MKDD_ONLINE_TITLETEST", "MKDD_MENU_SCRIPT", "MKDD_ONLINE_NAME", "MKDD_ONLINE_CORRECT", "MKDD_ONLINE_DELAY", "MKDD_ONLINE_TESTPAD", "MKDD_ONLINE_CH", "MKDD_ONLINE_BOT", "MKDD_ONLINE_LAPS", "MKDD_ONLINE_TRICKS", "MKDD_ONLINE_REMATCH", "MKDD_ONLINE_SEED", "MKDD_ONLINE_QUIT") { Remove-Item "Env:$v" -ErrorAction SilentlyContinue } }
+        finally { foreach ($v in "MKDD_ONLINE_LAYOUT", "MKDD_ONLINE_TITLETEST", "MKDD_MENU_SCRIPT", "MKDD_ONLINE_NAME", "MKDD_ONLINE_CORRECT", "MKDD_ONLINE_DELAY", "MKDD_ONLINE_TESTPAD", "MKDD_ONLINE_CH", "MKDD_ONLINE_BOT", "MKDD_ONLINE_LAPS", "MKDD_ONLINE_TRICKS", "MKDD_ONLINE_REMATCH", "MKDD_ONLINE_SEED", "MKDD_ONLINE_QUIT", "MKDD_ONLINE_NOPICK") { Remove-Item "Env:$v" -ErrorAction SilentlyContinue } }
     }
     if ($ui) { # the − menu's lobby calls made by themselves (MKDD_ONLINE_UITEST): no environment session, no menu script
         $env:MKDD_ONLINE_UITEST = $(if ($mode -eq "host") { "host" } else { "guest" }); $env:MKDD_ONLINE_NAME = $name; $env:MKDD_ONLINE_CORRECT = $correct; $env:MKDD_ONLINE_DELAY = $delay
@@ -93,6 +108,8 @@ function Start-Console($dir, $mode, $name, $play) {
     finally { foreach ($v in "MKDD_ONLINE", "MKDD_ONLINE_NAME", "MKDD_ONLINE_CORRECT", "MKDD_ONLINE_DELAY", "MKDD_PADPLAY", "MKDD_ONLINE_P2COPY", "MKDD_ONLINE_TESTPAD", "MKDD_ONLINE_TESTBREAK") { Remove-Item "Env:$v" -ErrorAction SilentlyContinue } }
 }
 for ($i = 0; $i -lt 20 -and (Get-Process MKDD-NX -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 500 }
+# the build under test (not into run: that is the player's copy). 2026-12-21: a test ran on the build before the one it was for
+foreach ($d in $h, $g) { if ((Split-Path $d -Leaf) -ne "run") { Copy-Item (Join-Path $root "MKDD-NX.exe") $d -Force } }
 $started = Get-Date
 $ph = Start-Console $h "host" "HOST" $hostplay
 # the guest only once the host has its port: a guest that boots faster takes it and joins itself (2026-12-12)
@@ -397,4 +414,24 @@ if ($autoready) {
     $fs = @(Select-String -Path (Join-Path $h "logs\mkdd.log") -Pattern "online: force start: ").Count
     $st = @(Select-String -Path (Join-Path $h "logs\mkdd.log") -Pattern "online: start: course").Count
     "CHECK auto ready: " + $(if ($fs) { "NEEDED A FORCE START" } elseif ($st -ne 1) { "STARTS: $st" } else { "START readied the host and the race went" })
+}
+if ($couch) {
+    $l = Join-Path $h "logs\mkdd.log"
+    $two = Select-String -Path $l -Pattern "online: 2 players here, in 1 karts" -Quiet; $conf = Select-String -Path $l -Pattern "menu: online: team confirmed" -Quiet
+    $r = Select-String -Path $l -Pattern "online: race set up: \d+ karts, (\d+) riders"
+    "CHECK couch: " + $(if ($two -and $conf -and $r -and $r.Matches[0].Groups[1].Value -eq "3") { "the second controller joined player 1's kart, the team was confirmed, 3 riders in the race" } else { "FAIL (joined $two, confirmed $conf, race $($r.Line))" })
+}
+if ($endlobby) {
+    $ended = Select-String -Path (Join-Path $h "logs\mkdd.log") -Pattern "ends? (it|the race) for everyone" -Quiet
+    $l = Join-Path $g "logs\mkdd.log"
+    $left = Select-String -Path $l -Pattern "online: race 1: leaving at frame (\d+) \(THE HOST ENDED THE RACE\)"; $back = Select-String -Path $l -Pattern "online: back on the title screen after leaving" -Quiet
+    "CHECK end from the lobby: " + $(if ($left -and $back) { "the guest left at frame $($left.Matches[0].Groups[1].Value) and is back" } else { "FAIL (host ended $ended, guest left $([bool]$left), back $back)" })
+}
+if ($picks) {
+    foreach ($d in @("host", $h, 2), @("guest", $g, 1)) {
+        $l = Join-Path $d[1] "logs\mkdd.log"
+        $new = @(Select-String -Path $l -Pattern "online: a new lobby \(\d+\): no drivers or karts picked").Count; $no = @(Select-String -Path $l -Pattern "PICK YOUR DRIVERS AND KART FIRST").Count
+        $done = Select-String -Path $l -Pattern "left to pick: 0" -Quiet; $race = Select-String -Path $l -Pattern "online: race set up" -Quiet
+        "CHECK picks ($($d[0])): " + $(if ($new -eq $d[2] -and $no -ge 1 -and $done -and $race) { "every lobby starts empty, READY refused until picked, then the race" } else { "FAIL (new lobbies $new of $($d[2]), refused $no, picked $done, race $race)" })
+    }
 }

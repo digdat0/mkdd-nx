@@ -87,13 +87,14 @@ static struct {
     bool cfg_stale;                /* host: changed while the lobby could not be told */
     /* leaving a running race */
     bool prompt;                   /* "leave the race?" is up: my kart gets no input, the race goes on */
-    int prompt_sel;                /* 0 keep racing, 1 leave */
+    int prompt_sel;                /* 0 keep racing, 1 leave, 2 (the host's) end it for everyone */
     uint16_t prompt_prev;          /* my buttons last frame */
-    bool want_quit;
+    bool want_quit, want_end;
+    int end_test;                  /* test (MKDD_ONLINE_END, the host's): 1 its MKDD_ONLINE_QUIT ends the race for everyone; 2 it leaves, and ends it from the lobby 5 s later */
     uint32_t quit_at;              /* test (MKDD_ONLINE_QUIT=frame): my console leaves the first race there, the prompt up 90 frames before */
     bool reset_pending, quit_back; /* the game is to go back to the title screen (its soft reset), and then the lobby page up */
     uint32_t back_frames;          /* title screen frames since */
-    uint8_t gone_seen;             /* consoles already announced as gone */
+    uint16_t gone_seen;            /* consoles already announced as gone */
     char note[64];
     uint64_t note_ns;
     int rider0[ON_MAX_KARTS];      /* a kart's first rider (0..15, the game's pad list) */
@@ -110,7 +111,8 @@ static struct {
     OuiPick pick[ON_CONSOLE_PADS]; /* ... drivers and kart (the Wi-Fi selection's numbers) */
     uint32_t cup_sig;          /* the karts the cup's points are for */
     bool want_ready;
-    uint8_t chosen;                /* this console's karts (bit per kart) whose drivers and kart the player picked: nobody starts with a default (Steve, 2026-12-15); the test scripts pick by themselves */
+    uint8_t open[ON_CONSOLE_PADS]; /* this console's karts: what the player has not picked yet (OUI_OPEN_*). Nobody starts with a default, in every lobby anew */
+    bool autopick;                 /* test: the scripts have their picks already */
     int course;                /* the lobby's course code (host's choice; clients read it from the lobby's cfg) */
     int cc;                    /* engine class 0..3: 50, 100, 150, Mirror */
     uint32_t ex;               /* coins, drafting, cheats (ONL_EX_*): the host's choice */
@@ -129,6 +131,7 @@ static struct {
     bool trace;
     uint32_t trace_from;
     uint32_t torn;                             /* test: times the running race saw a cheat value that is not the lobby's */
+    int ride_to;                               /* test (MKDD_ONLINE_RIDE=slot[,kart]): the uitest sits down in that kart (ON_RIDE, 0 none) */
     int uitest;                                /* test: 1 host, 2 guest: the menu's lobby calls made by themselves (MKDD_ONLINE_UITEST) */
     char uijoin[32];
     char reason[48];
@@ -326,13 +329,16 @@ static void cpu_field(uint32_t seed, uint32_t used, int from, int total, bool an
     }
 }
 
-static void layout_set(int pads, bool pairs) {
+/* with: bit p: controller p rides with p - 1. A kart this adds has nothing picked */
+static void layout_set(int pads, unsigned with) {
+    const int had = G.nlocal;
     pads = pads < 1 ? 1 : pads > ON_CONSOLE_PADS ? ON_CONSOLE_PADS : pads;
     G.nlocal = 0;
-    for (int left = pads; left > 0; G.nlocal++) {
-        G.kpads[G.nlocal] = pairs && left >= 2 ? 2 : 1;
-        left -= G.kpads[G.nlocal];
+    for (int p = 0; p < pads; p++) {
+        if (p && (with >> p & 1) && G.kpads[G.nlocal - 1] == 1) G.kpads[G.nlocal - 1] = 2;
+        else G.kpads[G.nlocal++] = 1;
     }
+    for (int i = had; i < G.nlocal && !G.autopick; i++) G.open[i] = 7;
 }
 static int my_pads(void) {
     int c = 0;
@@ -348,7 +354,7 @@ static void defaults(void) {
     G.nlocal = 1, G.kpads[0] = 1;
     G.tricks = 1, G.jump = 2, G.cpus = true, G.ex = ONL_EX_COINS | 2u << ONL_EX_DRAFT_AT;
     if (getenv("MKDD_ONLINE_PLAINRULES")) G.tricks = 0, G.jump = 0, G.cpus = false, G.ex = 0; /* test: the scripts set each rule themselves */
-    for (int i = 0; i < ON_CONSOLE_PADS; i++) G.pick[i] = (OuiPick){(uint8_t)(2 * i), (uint8_t)(2 * i + 1), (uint8_t)(i == 0 ? 8 : 0)}, pick_fix(&G.pick[i], false); /* the first: Mario and Luigi in the Red Fire */
+    for (int i = 0; i < ON_CONSOLE_PADS; i++) G.pick[i] = (OuiPick){(uint8_t)(2 * i), (uint8_t)(2 * i + 1), (uint8_t)(i == 0 ? 8 : 0)}, pick_fix(&G.pick[i], false), G.open[i] = 7; /* (stand-ins: where the cursor starts, not picks) */
     snprintf(G.uname, sizeof G.uname, "PLAYER%u", (unsigned)(plat_now_ns() / 1000 % 90 + 10)); /* two consoles on one network differ */
 }
 
@@ -372,6 +378,7 @@ static void env_init(void) {
     G.bot = getenv("MKDD_ONLINE_BOT") != NULL, g_route_bot = G.bot;
     { const char *bw = getenv("MKDD_ONLINE_BOTWAIT"); G.botwait = bw ? (uint32_t)atoi(bw) : 0; }
     { const char *q = getenv("MKDD_ONLINE_QUIT"); G.quit_at = q ? (uint32_t)atoi(q) : 0; }
+    { const char *q = getenv("MKDD_ONLINE_END"); G.end_test = q ? atoi(q) : 0; }
     { const char *cp = getenv("MKDD_ONLINE_CPUS"); if (cp) G.cpus = cp[0] == '1'; }
     { const char *rm = getenv("MKDD_ONLINE_REMATCH"); G.rematch = rm ? atoi(rm) : 0; }
     { const char *tr = getenv("MKDD_ONLINE_TRACE"); G.trace = tr != NULL, G.trace_from = tr ? (uint32_t)atoi(tr) : 0; }
@@ -388,9 +395,10 @@ static void env_init(void) {
             }
         }
         const char *ut = getenv("MKDD_ONLINE_UITEST"), *ch = getenv("MKDD_ONLINE_CH"), *cs = getenv("MKDD_ONLINE_COURSE"), *uj = getenv("MKDD_ONLINE_JOIN");
+        { const char *rd = getenv("MKDD_ONLINE_RIDE"); int s = 0, l = 0; if (rd && sscanf(rd, "%d,%d", &s, &l) >= 1) G.ride_to = ON_RIDE(s & 15, l & 3); }
         G.uitest = ut ? (!strcmp(ut, "host") ? 1 : 2) : 0;
         /* the test scripts have their picks already (MKDD_ONLINE_NOPICK: a test that wants the player's rule) */
-        if ((ut || ch || getenv("MKDD_ONLINE_BOT") || getenv("MKDD_ONLINE_TESTPAD") || getenv("MKDD_PADPLAY")) && !getenv("MKDD_ONLINE_NOPICK")) G.chosen = 0xF;
+        if ((ut || ch || getenv("MKDD_ONLINE_BOT") || getenv("MKDD_ONLINE_TESTPAD") || getenv("MKDD_PADPLAY")) && !getenv("MKDD_ONLINE_NOPICK")) G.autopick = true, memset(G.open, 0, sizeof G.open);
         if (ch) {
             int a = 0, b = 1;
             sscanf(ch, "%d,%d", &a, &b);
@@ -437,8 +445,23 @@ static uint32_t kart_sig(const OnNode *n) { /* which karts are in: a cup's point
     OnSeat seat[ON_MAX_KARTS];
     int nk = on_karts(n, seat);
     uint32_t h = (uint32_t)nk;
-    for (int i = 0; i < nk; i++) h = h * 31u + seat[i].console * 4u + seat[i].local + 1u;
+    for (int i = 0; i < nk; i++) h = h * 31u + seat[i].console * 4u + seat[i].local + 1u + (on_shared(&seat[i]) ? 97u * (seat[i].rcon[1] + 1u) : 0u);
     return h;
+}
+/* a seat's drivers and kart. A shared kart has a driver of each console, picked apart: a kart those two cannot take becomes their first */
+static OuiPick seat_pick(const OnNode *n, const OnSeat *s, bool any_kart) {
+    const OnKart k = on_seat_kart(n, s);
+    OuiPick p = {k.driver[0], k.driver[1], k.kart};
+    if (on_shared(s)) {
+        if (p.ch1 % LSV_CHARS == p.ch2 % LSV_CHARS) p.ch2 = (uint8_t)(p.ch1 % LSV_CHARS ^ 1); /* (both picked the same one: the passenger is that driver's partner) */
+        pick_fix(&p, any_kart);
+    }
+    return p;
+}
+/* a race needs a second kart, a player's or the computer's */
+static bool field_ok(const OnNode *n) {
+    OnSeat seat[ON_MAX_KARTS];
+    return on_karts(n, seat) >= 2 || n->cfg[CFG_CPUS];
 }
 static void cup_lobby(OnNode *n) {
     if (n->state != ON_LOBBY_HOST && n->state != ON_LOBBY_CLIENT) return;
@@ -502,7 +525,7 @@ static void log_stats(OnNode *n) {
 static void end_race(OnNode *n) {
     G.racing = false;
     g_onl_race = false;
-    G.prompt = G.want_quit = false;
+    G.prompt = G.want_quit = G.want_end = false;
     g_onl_jump_mask = g_onl_jump = g_onl_trick_mask = g_onl_trick = 0;
     if (!on_gone(n, n->slot)) on_end_race(n); /* (the host that left: its node stays in the race, for the others) */
     rt_log("online: race %u over after %u frames", G.round, G.frame);
@@ -542,21 +565,27 @@ static void leave_race(OnNode *n, const char *why) {
     if (why) snprintf(G.reason, sizeof G.reason, "%.47s", why);
 }
 
+/* people (controllers) still in the race; without me: as if I had left */
+static int people_in(const OnNode *n, bool without_me) {
+    int c = 0;
+    for (int k = 0; k < G.nh; k++)
+        for (int r = 0; r < G.seat[k].pads; r++) c += !on_gone(n, G.seat[k].rcon[r]) && !(without_me && G.seat[k].rcon[r] == n->slot);
+    return c;
+}
+static bool leaving_ends(const OnNode *n) { return people_in(n, true) < 2; }
+
 /* Who has left: announced once each; with fewer than two people left to race, the ones still in it go back too. */
 static void check_gone(OnNode *n) {
     for (int s = 0; s < ON_MAX_SLOTS; s++) {
         if (!on_gone(n, s) || (G.gone_seen >> s & 1) || s == n->slot || G.finished) continue;
-        G.gone_seen |= (uint8_t)(1u << s);
+        G.gone_seen |= (uint16_t)(1u << s);
         snprintf(G.note, sizeof G.note, "%.15s LEFT THE RACE", n->pl[s].name);
         for (char *c = G.note; *c; c++) if (*c >= 'a' && *c <= 'z') *c = (char)(*c - 32);
         G.note_ns = plat_now_ns();
         rt_log("online: race %u: console %d left (frame %u, its input ends at %u)", G.round, s, G.frame, n->gone_from[s]);
     }
     if (G.finished || !G.gone_seen) return;
-    int people = 0;
-    for (int k = 0; k < G.nh; k++)
-        if (!on_gone(n, G.seat[k].console)) people += G.seat[k].pads;
-    if (people < 2) leave_race(n, G.note);
+    if (people_in(n, false) < 2) leave_race(n, G.note);
 }
 
 /* The barrier: the race scene is loaded; tell the host, wait for GO and its time. Called with the lock held; it is dropped while waiting. */
@@ -580,7 +609,7 @@ static bool barrier(OnNode *n) {
         onl_lock();
     }
     G.frame = 0, G.last_log = 0, G.racing = true, g_onl_race = true, G.round++;
-    G.prompt = G.want_quit = false, G.gone_seen = 0, G.note[0] = 0, G.reason[0] = 0, G.quit_back = G.reset_pending = false;
+    G.prompt = G.want_quit = G.want_end = false, G.gone_seen = 0, G.note[0] = 0, G.reason[0] = 0, G.quit_back = G.reset_pending = false;
     G.prompt_prev = 0xFFFF; /* (a button held into the race is not a press) */
     G.finished = false, memset(G.place, 0, sizeof G.place);
     memset(G.tscore, 0, sizeof G.tscore), G.score_fix = 0, G.torn = 0;
@@ -683,7 +712,7 @@ static void race_frame(OnNode *n, PadStatus p[4], uint32_t r13) {
     }
 #endif
     int me = n->slot;
-#define MINE(k) (G.seat[k].console == me)
+#define MINE(k) (on_reporter(n, k) == me) /* (a shared kart: its owner, the other one once the owner has left) */
     /* 1. kart states: mine out, the others' history, and what arrived compared with it */
     for (int s = 0; s < G.nk; s++) {
         uint32_t body = kart_body(r13, s);
@@ -833,25 +862,29 @@ static void race_frame(OnNode *n, PadStatus p[4], uint32_t r13) {
         uint16_t press = held & (uint16_t)~G.prompt_prev;
         G.prompt_prev = held;
         if (G.quit_at && G.round == 1) {
-            if (F + 90 == G.quit_at) G.prompt = true, G.prompt_sel = 1, rt_log("online: TEST: the leave question at frame %u", F);
-            if (F == G.quit_at) G.want_quit = true;
+            if (F + 90 == G.quit_at) G.prompt = true, G.prompt_sel = G.end_test == 1 && n->host ? 2 : 1, rt_log("online: TEST: the leave question at frame %u", F);
+            if (F == G.quit_at) G.want_quit = true, G.want_end = G.prompt_sel == 2;
         }
         if (G.finished) G.prompt = false;
         else if (press & PAD_START) G.prompt = !G.prompt, G.prompt_sel = 0;
         else if (G.prompt) {
-            if (press & (PAD_UP | PAD_DOWN)) G.prompt_sel ^= 1;
+            const bool ends = leaving_ends(n);
+            const int rows = n->host && !ends ? 3 : 2; /* keep racing; only I leave; the host: end it for everyone */
+            if (G.prompt_sel >= rows) G.prompt_sel = rows - 1;
+            if (press & (PAD_UP | PAD_DOWN)) G.prompt_sel = (G.prompt_sel + (press & PAD_UP ? rows - 1 : 1)) % rows;
             if (press & PAD_B) G.prompt = false;
-            else if (press & PAD_A) G.want_quit = G.prompt_sel == 1, G.prompt = false;
+            else if (press & PAD_A) G.want_quit = G.prompt_sel != 0, G.want_end = G.prompt_sel == 2 || (G.prompt_sel && ends && n->host), G.prompt = false;
         }
     }
     /* 2. my controllers: out labelled F + delay, and kept */
     OnPad out[ON_CONSOLE_PADS] = {0};
-    for (int k = 0, j = 0; k < G.nk; k++) {
-        if (!MINE(k)) continue;
-        for (int r = 0; r < G.seat[k].pads && j < ON_CONSOLE_PADS; r++, j++) {
+    for (int k = 0; k < G.nh; k++) {
+        for (int r = 0; r < G.seat[k].pads; r++) {
+            if (G.seat[k].rcon[r] != me) continue;
+            const int j = G.seat[k].rpad[r] % ON_CONSOLE_PADS;
             PadStatus loc = p[j];
             uint32_t jphys = g_jump_phys >> j & 1, tphys = (g_trick_phys >> 4 * j & 15), sig = g_trick_phys >> (TRICK_SIG_BIT + j) & 1;
-            bool drives = r == 0; /* (the test drivers steer with the kart's first rider) */
+            bool drives = r == 0 || (on_shared(&G.seat[k]) && on_gone(n, G.seat[k].rcon[0])); /* (the test drivers steer with the kart's first rider, or the one left in it) */
             if (G.bot && !G.testpad) {
                 memset(&loc, 0, sizeof loc), loc.connected = true;
                 if (drives && !(F < G.botwait && (G.round & 1) == (me == 0) && G.phase != PHASE_FINISH) && !padrec_bot(&loc, r13, k, F, G.phase == PHASE_FINISH) && (tbattle || g_onl_battle >= 0)) {
@@ -860,6 +893,8 @@ static void race_frame(OnNode *n, PadStatus p[4], uint32_t r13) {
                     if (g_onl_battle >= 0 && (F + 45u * (uint32_t)k) % 90 < 4) loc.button |= PAD_X;
                     if (g_onl_battle >= 0 && G.phase == PHASE_FINISH) loc.button = F % 32 < 4 ? PAD_A : 0, loc.stick_x = 0;
                 }
+                if (!drives && on_shared(&G.seat[k])) { PadStatus q = {0}; padrec_bot(&q, r13, k, F, false); } /* (it follows the course from the start: taking over later it knows the way) */
+                if (!drives && on_shared(&G.seat[k]) && G.phase == PHASE_FINISH) loc.button = F % 32 < 4 ? PAD_A : 0; /* (the passenger's console has its own results to pass) */
                 if (tbattle) { /* test: the bot tries tricks too, and passes the results by */
                     uint32_t t = F + 37u * (uint32_t)(G.rider0[k] + r);
                     jphys = (t % 61) < 4;
@@ -938,16 +973,19 @@ static void race_frame(OnNode *n, PadStatus p[4], uint32_t r13) {
         have[s] = on_input_get(n, s, LBL_RACE + F, &got[s], &ex);
         if (have[s]) ex ? G.in_exact[s]++ : G.in_guess[s]++;
     }
-    for (int k = 0; k < G.nk; k++)
+    for (int k = 0; k < G.nh; k++)
         for (int r = 0; r < G.seat[k].pads; r++) {
-            int rd = G.rider0[k] + r, c = G.seat[k].console;
+            int rd = G.rider0[k] + r, c = G.seat[k].rcon[r], pd = G.seat[k].rpad[r];
+            /* one of two consoles left the kart they shared: the player still in it has both seats, so it is driven on whoever is at the wheel
+             * (the same on every console: it is that player's input) */
+            if (on_shared(&G.seat[k]) && !console_live(n, c, LBL_RACE + F) && console_live(n, G.seat[k].rcon[!r], LBL_RACE + F)) c = G.seat[k].rcon[!r], pd = G.seat[k].rpad[!r];
             PadStatus q = {0};
             uint8_t extra = 0;
             q.connected = true;
             if (!have[c] && !console_live(n, c, LBL_RACE + F) && r == 0 && !G.finished && g_onl_arena < 0 && g_onl_battle < 0)
                 padrec_bot(&q, r13, k, F, false); /* a console that left: its kart is driven on along the course by the computer (the same on every console: it reads the shared state). The game ends a race only when every person's kart has finished, so a kart left standing kept the others racing with no end (2026-12-15, the host quit with two guests still racing) */
             if (have[c]) {
-                const OnPad *in = &got[c].p[(G.seat[k].pad0 + r) % ON_CONSOLE_PADS];
+                const OnPad *in = &got[c].p[pd % ON_CONSOLE_PADS];
                 q.button = (uint16_t)((in->d[0] | in->d[1] << 8) & ~PAD_START); /* no pause: it would stop one console's race only */
                 q.stick_x = (int8_t)in->d[2], q.stick_y = (int8_t)in->d[3];
                 q.trigger_l = q.button & PAD_TRIGGER_L ? 255 : 0, q.trigger_r = q.button & PAD_TRIGGER_R ? 255 : 0;
@@ -1014,22 +1052,23 @@ static bool race_setup(Ctx *c, uint8_t *M, OnNode *n, uint32_t mode, uint32_t le
     OnSeat seat[ON_MAX_KARTS]; /* as at START: a console that drops while the course loads must not change one console's field and not another's */
     int nk = n->rnk, me = n->slot, mine[ON_CONSOLE_PADS], nmine = 0, riders = 0;
     memcpy(seat, n->rseat, sizeof seat);
-    if (nk < 2) { rt_log("online: %d karts in the lobby: no race", nk); return false; }
+    if (nk < 1 || (nk < 2 && !n->cfg[CFG_CPUS])) { rt_log("online: %d karts in the lobby: no race", nk); return false; }
+    const bool any = (cfg_u32(n->cfg, CFG_EX) & ONL_EX_ANYKART) != 0;
     for (int k = 0; k < nk; k++) {
         G.seat[k] = seat[k], G.rider0[k] = riders, riders += seat[k].pads;
-        if (seat[k].console == me && nmine < ON_CONSOLE_PADS) mine[nmine++] = k;
+        if ((seat[k].console == me || seat[k].rcon[1] == me) && nmine < ON_CONSOLE_PADS) mine[nmine++] = k; /* (my screen: my kart, or the one I ride in) */
     }
     int nh = nk;
     OuiPick cpu[ON_MAX_KARTS];
     if (n->cfg[CFG_CPUS] && nk < ON_MAX_KARTS) { /* the karts past the players' are the computer's (a battle's: battle.c drives them) */
         uint32_t used = 0;
         for (int k = 0; k < nh; k++) {
-            const OnKart *kt = &n->pl[seat[k].console].k[seat[k].local % ON_CONSOLE_PADS];
-            used |= 1u << (kt->driver[0] % LSV_CHARS) | 1u << (kt->driver[1] % LSV_CHARS);
+            const OuiPick kt = seat_pick(n, &seat[k], any);
+            used |= 1u << (kt.ch1 % LSV_CHARS) | 1u << (kt.ch2 % LSV_CHARS);
         }
         nk = ON_MAX_KARTS;
-        cpu_field(cfg_u32(n->cfg, CFG_CPUSEED), used, nh, nk, (cfg_u32(n->cfg, CFG_EX) & ONL_EX_ANYKART) != 0, cpu);
-        for (int k = nh; k < nk; k++) G.seat[k] = (OnSeat){0, 0, 0, 0}, G.rider0[k] = riders; /* (no riders' pads; the host reports them) */
+        cpu_field(cfg_u32(n->cfg, CFG_CPUSEED), used, nh, nk, any, cpu);
+        for (int k = nh; k < nk; k++) G.seat[k] = (OnSeat){0}, G.rider0[k] = riders; /* (no riders' pads; the host reports them) */
     }
     G.nk = nk, G.nh = nh, G.nriders = riders;
     int screens = nmine == 3 ? 4 : nmine < 1 ? 1 : nmine; /* (three views: the fourth quarter has its own camera, as LANPlayInfo::getDisplayNum) */
@@ -1046,13 +1085,14 @@ static bool race_setup(Ctx *c, uint8_t *M, OnNode *n, uint32_t mode, uint32_t le
         rt_log("online: kart %d: computer: %s + %s in the %s", k, LSV_CHAR_NAMES[cpu[k].ch1 % LSV_CHARS], LSV_CHAR_NAMES[cpu[k].ch2 % LSV_CHARS], LSV_KART_NAMES[cpu[k].kart % LSV_KARTS]);
     }
     for (int k = 0; k < nh; k++) {
-        const OnKart *kt = &n->pl[seat[k].console].k[seat[k].local % ON_CONSOLE_PADS];
+        const OuiPick kt = seat_pick(n, &seat[k], any);
         uint32_t pad1 = (uint32_t)m_read_be(KART_PADS + 4u * (uint32_t)G.rider0[k], 4);
         uint32_t pad2 = seat[k].pads == 2 ? (uint32_t)m_read_be(KART_PADS + 4u * (uint32_t)(G.rider0[k] + 1), 4) : 0;
-        const uint32_t a[7] = {RACEINFO, (uint32_t)k, KART_ID[kt->kart % LSV_KARTS], CHAR_ID[kt->driver[0] % LSV_CHARS], pad1, CHAR_ID[kt->driver[1] % LSV_CHARS], pad2};
+        const uint32_t a[7] = {RACEINFO, (uint32_t)k, KART_ID[kt.kart % LSV_KARTS], CHAR_ID[kt.ch1 % LSV_CHARS], pad1, CHAR_ID[kt.ch2 % LSV_CHARS], pad2};
         ctx_call_guest(c, FN_SET_KART, a, 7);
         rt_log("online: kart %d: %s (%s, %d rider%s): %s + %s in the %s", k, n->pl[seat[k].console].name, seat[k].console == me ? "here" : "away", seat[k].pads, seat[k].pads == 2 ? "s" : "",
-               LSV_CHAR_NAMES[kt->driver[0] % LSV_CHARS], LSV_CHAR_NAMES[kt->driver[1] % LSV_CHARS], LSV_KART_NAMES[kt->kart % LSV_KARTS]);
+               LSV_CHAR_NAMES[kt.ch1 % LSV_CHARS], LSV_CHAR_NAMES[kt.ch2 % LSV_CHARS], LSV_KART_NAMES[kt.kart % LSV_KARTS]);
+        if (on_shared(&seat[k])) rt_log("online: kart %d is shared: %s drives, %s (console %d) is the passenger", k, n->pl[seat[k].console].name, n->pl[seat[k].rcon[1]].name, seat[k].rcon[1]);
     }
     for (int i = 0; i < screens; i++) {
         const uint32_t a[4] = {RACEINFO, (uint32_t)i, (uint32_t)(i < nmine ? mine[i] : 0), i < nmine ? 0u : 1u};
@@ -1358,7 +1398,7 @@ static void plan_restore(void) {
 static bool our_race(uint32_t phase) {
     if (!phase) return false;
     uint32_t mode = g_onl_battle >= 0 ? BTYPE_MODE[g_onl_btype] : g_onl_arena >= 0 ? 4 : 3; /* the battle, a balloon battle on a trick track, a Versus race */
-    return (uint32_t)m_read_be(RACEINFO + 8, 4) == mode && (uint16_t)m_read_be(RACEINFO + 0x1e, 2) >= 2;
+    return (uint32_t)m_read_be(RACEINFO + 8, 4) == mode && (uint16_t)m_read_be(RACEINFO + 0x1e, 2) >= 1; /* (one: two consoles in one kart against the computer) */
 }
 
 /* Test (MKDD_ONLINE_UITEST=host|guest): what a player does in the lobby page, by itself: open or join, ready up once on the title screen, the host
@@ -1376,12 +1416,22 @@ static void uitest_frame(void) {
         if (round > G.rematch) readied = started = true; /* no more: stay in the lobby */
         else if (G.uitest == 1 && G.cup_sel < 0) onlui_set_course(G.kind != ONL_RACE ? round : CT_STOCK(round)), rt_log("online: uitest: rematch %d, course %d", round, round);
     }
+    if (G.end_test == 2 && u.host && u.race_live && u.state == OUI_LOBBY) { /* test: the host that left ends the others' race too */
+        static uint32_t since;
+        if (++since == 300) onlui_end_race();
+    }
     title = u.at_title ? title + 1 : 0;
     if (G.uitest == 1 && u.state == OUI_IDLE && frames > 30) onlui_host();
     if (G.uitest == 2 && (u.state == OUI_IDLE || u.state == OUI_FAILED) && frames > 30 && frames > retry) {
         retry = frames + 120;
         if (u.state == OUI_FAILED) onlui_leave();
         onlui_join_addr(G.uijoin);
+    }
+    if (G.ride_to && u.state == OUI_LOBBY && !u.riding) { /* sit down in that kart as soon as it is there, then ready up */
+        onl_lock();
+        if (on_ride(onl_node(), (uint8_t)G.ride_to)) rt_log("online: uitest: riding with console %d, kart %d", ON_RIDE_SLOT(G.ride_to), ON_RIDE_LOCAL(G.ride_to));
+        onl_unlock();
+        return;
     }
     if (u.state == OUI_LOBBY && !readied && title > 240) readied = true, onlui_ready(true), rt_log("online: uitest: ready");
     { /* test (MKDD_ONLINE_LAPSLATE=n): the host picks n laps in the lobby after the others joined (a player does it by the menu), a second before the start */
@@ -1500,10 +1550,11 @@ void online_pad_frame(PadStatus p[4], uint32_t phase, uint32_t r13) {
     if (G.racing) {
         if ((n->state == ON_FAILED || n->state == ON_IDLE) && phase != 0 && !G.finished) { /* the session went under me: not to race on alone */
             leave_race(n, "THE HOST LEFT");
-        } else if (on_host_over(n) && phase != 0 && !G.finished) { /* the host's race ended and it went back to its lobby with mine still running: nobody is left to wait for (2026-12-15: the guests froze here) */
+        } else if (on_host_over(n) && phase != 0 && (!G.finished || n->ended)) { /* the host's race ended and it went back to its lobby with mine still running: nobody is left to wait for (2026-12-15: the guests froze here) */
             leave_race(n, "THE HOST ENDED THE RACE");
         } else if (phase == 0 || n->state != ON_RACE) end_race(n);
         else {
+            if (G.want_quit && G.want_end && on_host_end(n)) rt_log("online: race %u: the host ends it for everyone at frame %u", G.round, G.frame);
             if (G.want_quit) leave_race(n, NULL);
             else check_gone(n);
             if (G.racing) G.phase = phase, race_frame(n, p, r13);
@@ -1538,6 +1589,22 @@ static bool ui_open(void) {
 }
 /* my choices into the lobby: ready only on the title screen (the start must be able to reach the race) */
 /* ANY KART on or off in the lobby: this console's karts fitted to it and sent again */
+/* a kart the player picked that its drivers cannot take: to pick again, not swapped for another one unasked */
+static void kart_lost(int i) { if (!G.autopick) G.open[i] |= OUI_OPEN_KART; }
+/* a new lobby: nothing is picked */
+static void picks_clear(void) { if (!G.autopick) { static unsigned nth; memset(G.open, 7, sizeof G.open), rt_log("online: a new lobby (%u): no drivers or karts picked", ++nth); } } /* (numbered: the log leaves out a line said before) */
+/* what is left to pick on my kart i: riding along, only the passenger (this console's first driver); with another console's passenger, not that one */
+static unsigned open_left(const OnNode *n, int i) {
+    if (n->slot < 0) return G.open[i];
+    if (n->pl[n->slot].ride) return G.open[0] & OUI_OPEN_DRIVER;
+    for (int r = 0; r < ON_MAX_SLOTS; r++)
+        if (n->pl[r].used && n->pl[r].ride == ON_RIDE(n->slot, i)) return G.open[i] & (OUI_OPEN_DRIVER | OUI_OPEN_KART);
+    return G.open[i];
+}
+static bool all_chosen(const OnNode *n) {
+    for (int i = 0; i < G.nlocal; i++) if (open_left(n, i)) return false;
+    return true;
+}
 static void any_kart_sync(OnNode *n) {
     if (n->state != ON_LOBBY_HOST && n->state != ON_LOBBY_CLIENT) return;
     bool any = ((n->host ? G.ex : cfg_u32(n->cfg, CFG_EX)) & ONL_EX_ANYKART) != 0;
@@ -1546,14 +1613,21 @@ static void any_kart_sync(OnNode *n) {
     for (int i = 0; i < ON_CONSOLE_PADS; i++) {
         uint8_t was = G.pick[i].kart;
         pick_fix(&G.pick[i], any);
+        if (was != G.pick[i].kart) kart_lost(i);
         if (i < G.nlocal && was != G.pick[i].kart) G.want_ready = false;
     }
     if (G.ui) push_choice(n);
 }
 static void push_choice(OnNode *n) {
     OnKart k[ON_CONSOLE_PADS] = {{0}};
-    for (int i = 0; i < G.nlocal; i++) k[i] = (OnKart){(uint8_t)G.kpads[i], {G.pick[i].ch1, G.pick[i].ch2}, G.pick[i].kart};
-    on_select(n, k, G.nlocal, G.want_ready && !track_missing(n) && (!G.ui || scene_now() == 0)); /* (ready only on the title screen: the start must reach this console) */
+    if (!n->sel_pending) { /* the seats as the host has them: one player when I ride along, and no second one of mine in a kart that has a passenger */
+        const OnPlayer *q = &n->pl[n->slot];
+        if (q->ride && my_pads() != 1) layout_set(1, 0);
+        for (int i = 0; !q->ride && i < G.nlocal && i < q->nk; i++)
+            if (G.kpads[i] == 2 && q->k[i].pads == 1 && !on_seat_open(n, ON_RIDE(n->slot, i), -1)) G.kpads[i] = 1; /* (not open: somebody sits there) */
+    }
+    for (int i = 0; i < G.nlocal; i++) k[i] = (OnKart){(uint8_t)G.kpads[i], {G.pick[i].ch1, G.pick[i].ch2}, G.pick[i].kart, G.open[i]};
+    on_select(n, k, G.nlocal, G.want_ready && (!G.ui || all_chosen(n)) && !track_missing(n) && (!G.ui || scene_now() == 0)); /* (ready only on the title screen: the start must reach this console) */
 }
 static void put_cfg(OnNode *n, int course, uint32_t seed) {
     uint8_t cfg[ON_CFG] = {0};
@@ -1583,6 +1657,7 @@ void onlui_host(void) {
     OnNode *n = onl_node();
     if (n->state != ON_LOBBY_HOST && n->state != ON_LOBBY_CLIENT) {
         G.reason[0] = 0, G.finding = false, G.want_ready = false, G.cup_again = false;
+        picks_clear();
         on_host(n);
         cup_restart();
         put_cfg(n, next_course(), 0);
@@ -1608,6 +1683,7 @@ void onlui_join(int i) {
     OnNode *n = onl_node();
     if (i >= 0 && i < n->nfound && (n->state == ON_IDLE || n->state == ON_FAILED)) {
         G.finding = false, G.reason[0] = 0, G.want_ready = false;
+        picks_clear();
         on_join(n, n->found[i].addr);
     }
     onl_unlock();
@@ -1619,7 +1695,7 @@ bool onlui_join_addr(const char *text) {
     if (!ui_open()) return true;
     onl_lock();
     OnNode *n = onl_node();
-    if (n->state == ON_IDLE || n->state == ON_FAILED) G.finding = false, G.reason[0] = 0, G.want_ready = false, on_join(n, a);
+    if (n->state == ON_IDLE || n->state == ON_FAILED) G.finding = false, G.reason[0] = 0, G.want_ready = false, picks_clear(), on_join(n, a);
     onl_unlock();
     return true;
 }
@@ -1644,21 +1720,72 @@ static void choice_out(void) {
     if (n->state == ON_LOBBY_HOST || n->state == ON_LOBBY_CLIENT) push_choice(n);
     onl_unlock();
 }
-void onlui_choose(int kart, const OuiPick *pick) {
+static bool riding(void) {
+    if (!G.ui || !onl_is_open()) return false;
+    onl_lock();
+    OnNode *n = onl_node();
+    bool r = n->slot >= 0 && n->pl[n->slot].ride;
+    onl_unlock();
+    return r;
+}
+int onlui_free_seats(uint8_t *code, char (*name)[OUI_NAME], int max) {
+    int c = 0;
+    if (!G.ui || !onl_is_open() || my_pads() != 1) return 0;
+    onl_lock();
+    OnNode *n = onl_node();
+    if ((n->state == ON_LOBBY_HOST || n->state == ON_LOBBY_CLIENT) && n->slot >= 0)
+        for (int i = 1; i <= ON_MAX_SLOTS * ON_CONSOLE_PADS && c < max; i++) {
+            if (!on_seat_open(n, (uint8_t)i, n->slot)) continue;
+            const char *nm = n->pl[ON_RIDE_SLOT(i)].name;
+            if (ON_RIDE_LOCAL(i)) snprintf(name[c], OUI_NAME, "%.12s %d", nm, ON_RIDE_LOCAL(i) + 1); /* (a console's second kart) */
+            else snprintf(name[c], OUI_NAME, "%.15s", nm);
+            code[c++] = (uint8_t)i;
+        }
+    onl_unlock();
+    return c;
+}
+bool onlui_ride(uint8_t code) {
+    if (!G.ui || !onl_is_open() || my_pads() != 1) return false;
+    onl_lock();
+    OnNode *n = onl_node();
+    bool ok = false;
+    if ((n->state == ON_LOBBY_HOST || n->state == ON_LOBBY_CLIENT) && n->slot >= 0 && (code ? on_seat_open(n, code, n->slot) : on_kart_room(n, n->slot))) ok = on_ride(n, code);
+    if (ok) G.want_ready = false, rt_log("online: seat: %s", code ? n->pl[ON_RIDE_SLOT(code)].name : "a kart of my own");
+    onl_unlock();
+    return ok;
+}
+void onlui_choose(int kart, const OuiPick *pick, unsigned got) {
     if (kart < 0 || kart >= ON_CONSOLE_PADS) return;
-    G.pick[kart] = *pick, pick_fix(&G.pick[kart], G.any_kart), G.want_ready = false, G.chosen |= (uint8_t)(1u << kart);
-    rt_log("online: kart %d of this console picks drivers %d and %d, kart %d", kart, G.pick[kart].ch1, G.pick[kart].ch2, G.pick[kart].kart);
+    const uint8_t had = G.pick[kart].kart;
+    if (kart == 0 && riding()) { /* the passenger is mine to pick: it goes out as this console's first driver (its second, for a kart of its own later, is another one) */
+        G.pick[0].ch1 = pick->ch2;
+        if (G.pick[0].ch2 == G.pick[0].ch1) G.pick[0].ch2 = (uint8_t)(G.pick[0].ch1 ^ 1);
+        got = got & OUI_OPEN_PASSENGER ? OUI_OPEN_DRIVER : 0;
+    } else G.pick[kart] = *pick;
+    pick_fix(&G.pick[kart], G.any_kart), G.want_ready = false;
+    G.open[kart] &= (uint8_t)~got;
+    if (!(got & OUI_OPEN_KART) && G.pick[kart].kart != had) kart_lost(kart);
+    rt_log("online: kart %d of this console picks drivers %d and %d, kart %d (left to pick: %x)", kart, G.pick[kart].ch1, G.pick[kart].ch2, G.pick[kart].kart, (unsigned)G.open[kart]);
     choice_out();
 }
-void onlui_layout(int pads, bool pairs) { layout_set(pads, pairs), G.want_ready = false, choice_out(); }
-static bool all_chosen(void) {
-    for (int i = 0; i < G.nlocal; i++) if (!(G.chosen >> i & 1)) return false;
-    return true;
+void onlui_seats(int pads, unsigned with) {
+    layout_set(pads, with), G.want_ready = false;
+    rt_log("online: %d players here, in %d karts (riding along: %x)", my_pads(), G.nlocal, with);
+    choice_out();
+}
+void onlui_swap(int kart) {
+    if (kart < 0 || kart >= ON_CONSOLE_PADS) return;
+    OuiPick pk = G.pick[kart];
+    const uint8_t t = pk.ch1, o = G.open[kart];
+    pk.ch1 = pk.ch2, pk.ch2 = t;
+    G.open[kart] = (uint8_t)((o & OUI_OPEN_KART) | (o & 1) << 1 | (o >> 1 & 1));
+    onlui_choose(kart, &pk, 0);
 }
 void onlui_ready(bool ready) {
-    if (ready && !all_chosen()) { /* (the menu says so; this is the rule itself) */
-        rt_log("online: ready refused: drivers and kart not picked yet (picked mask %x of %d karts)", (unsigned)G.chosen, G.nlocal);
-        ready = false;
+    if (ready && onl_is_open()) { /* (the menu says so; this is the rule itself) */
+        onl_lock();
+        if (!all_chosen(onl_node())) ready = false, rt_log("online: ready refused: drivers and kart not picked yet (left on the first kart: %x, %d karts)", (unsigned)G.open[0], G.nlocal);
+        onl_unlock();
     }
     G.want_ready = ready, choice_out();
 }
@@ -1679,9 +1806,23 @@ void onlui_set_cpus(bool on) {
     cup_restart(); /* (another field: a cup's points would not be theirs) */
     host_cfg();
 }
-bool onlui_quit_prompt(int *sel) {
+bool onlui_quit_prompt(int *sel, bool *host, bool *ends) {
     *sel = G.prompt_sel;
-    return G.racing && G.prompt;
+    if (!G.racing || !G.prompt) return false;
+    onl_lock();
+    *host = onl_node()->host, *ends = leaving_ends(onl_node());
+    if (*ends && *sel > 1) *sel = 1;
+    onl_unlock();
+    return true;
+}
+bool onlui_end_race(void) {
+    if (!G.ui || !onl_is_open()) return false;
+    onl_lock();
+    OnNode *n = onl_node();
+    const bool ok = n->state == ON_RACE && !on_in_race(n) && on_host_end(n);
+    if (ok) rt_log("online: race %u: the host ends it for everyone from the lobby", G.round);
+    onl_unlock();
+    return ok;
 }
 void onlui_set_course(int code) {
     if (G.kind == ONL_TRICK) G.arena = code & (TRICK_TRACKS - 1);
@@ -1719,7 +1860,7 @@ static bool start_race(bool force) {
     if (!G.ui || !onl_is_open()) return false;
     onl_lock();
     OnNode *n = onl_node();
-    bool ok = n->state == ON_LOBBY_HOST && (force ? on_count(n) >= 2 : on_all_ready(n)) && scene_now() == 0;
+    bool ok = n->state == ON_LOBBY_HOST && field_ok(n) && (force ? on_count(n) >= 2 : on_all_ready(n)) && scene_now() == 0;
     if (ok) {
         uint64_t t = plat_now_ns();
         uint32_t seed = (uint32_t)(t ^ t >> 29 ^ t >> 43) | 1u;
@@ -1768,9 +1909,11 @@ void onlui_get(OnlUi *u) {
     memset(u, 0, sizeof *u);
     snprintf(u->name, sizeof u->name, "%s", G.uname);
     u->my_nk = G.nlocal, u->my_pads = my_pads();
+    int pad = 0;
     for (int i = 0; i < G.nlocal; i++) {
-        u->my[i] = G.pick[i];
-        if (G.kpads[i] == 2) u->my_pairs = true;
+        u->my[i] = G.pick[i], u->my_open[i] = G.open[i];
+        if (G.kpads[i] == 2) u->my_with |= (uint8_t)(1u << (pad + 1));
+        pad += G.kpads[i];
     }
     u->course = single_course();
     u->mode = G.kind, u->btype = G.btype;
@@ -1793,13 +1936,21 @@ void onlui_get(OnlUi *u) {
     u->host = n->host, u->slot = n->slot, u->count = on_count(n);
     {
         OnSeat seat[ON_MAX_KARTS];
-        u->nkarts = on_karts(n, seat);
+        const bool any = ((n->host ? G.ex : cfg_u32(n->cfg, CFG_EX)) & ONL_EX_ANYKART) != 0;
+        u->nkarts = on_karts(n, seat), u->people = on_people(n);
         for (int i = 0; i < u->nkarts && i < OUI_MAX; i++) {
             const OnPlayer *q = &n->pl[seat[i].console];
-            const OnKart *k = &q->k[seat[i].local % ON_CONSOLE_PADS];
+            const OuiPick k = seat_pick(n, &seat[i], any);
             OuiPlayer *o = &u->pl[i];
-            o->used = true, o->ready = q->ready, o->me = seat[i].console == n->slot, o->ch1 = k->driver[0], o->ch2 = k->driver[1], o->kart = k->kart, o->riders = k->pads, o->ping_ms = q->ping_ms;
+            o->used = true, o->ready = q->ready, o->me = seat[i].console == n->slot, o->ch1 = k.ch1, o->ch2 = k.ch2, o->kart = k.kart, o->riders = seat[i].pads, o->ping_ms = q->ping_ms;
+            o->open = on_seat_kart(n, &seat[i]).open;
             snprintf(o->name, sizeof o->name, "%s", q->name);
+            if (!on_shared(&seat[i])) continue;
+            const OnPlayer *q2 = &n->pl[seat[i].rcon[1]];
+            snprintf(o->name2, sizeof o->name2, "%s", q2->name);
+            o->ready = q->ready && q2->ready, o->ping_ms = q2->ping_ms > q->ping_ms ? q2->ping_ms : q->ping_ms;
+            if (seat[i].rcon[1] == n->slot) o->me = u->riding = true, u->my[0] = k, u->my_open[0] = o->open, snprintf(u->partner, sizeof u->partner, "%s", q->name);
+            else if (o->me) u->my_shared |= (uint8_t)(1u << seat[i].local), u->my[seat[i].local & 3] = k, u->my_open[seat[i].local & 3] = o->open, snprintf(u->partner, sizeof u->partner, "%s", q2->name);
         }
     }
     for (int i = 0; i < n->nfound && i < OUI_MAX; i++) {
@@ -1831,9 +1982,9 @@ void onlui_get(OnlUi *u) {
         cpu_field(n->host ? G.cpu_seed : cfg_u32(n->cfg, CFG_CPUSEED), used, u->nkarts, ON_MAX_KARTS, (u->ex & ONL_EX_ANYKART) != 0, cpu);
         for (int i = u->nkarts; i < ON_MAX_KARTS; i++) u->pl[i] = (OuiPlayer){.cpu = true, .ready = true, .ch1 = cpu[i].ch1, .ch2 = cpu[i].ch2, .kart = cpu[i].kart, .riders = 2, .name = "CPU"};
     }
-    u->want_ready = G.want_ready && !track_missing(n);
-    u->picked = all_chosen();
-    u->can_start = n->state == ON_LOBBY_HOST && on_all_ready(n) && u->at_title;
+    u->picked = all_chosen(n);
+    u->want_ready = G.want_ready && u->picked && !track_missing(n);
+    u->can_start = n->state == ON_LOBBY_HOST && on_all_ready(n) && field_ok(n) && u->at_title;
     if (n->host) {
         OnAddr me = {onl_local_ip(), onl_port()};
         onl_addr_str(me, u->addr);

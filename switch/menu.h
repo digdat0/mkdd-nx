@@ -12,7 +12,7 @@ typedef struct {
                           (else 4:3 pillarboxed) */
     int ultra;         /* PC: the widescreen's shape, 0 16:9, 1 21:9, 2 32:9 (the Switch is always 16:9) */
     int sharpen;       /* PC: SHARPEN on the picture as it goes to the screen: 0 off, 1 low, 2 medium, 3 high */
-    bool skip_intro;   /* PC: boot straight to the title (runtime/hle.c boot_skip); settings.ini skip_intro=0 keeps the intro */
+    bool skip_intro;   /* boot straight to the title (runtime/hle.c boot_skip); settings.ini skip_intro=0 keeps the intro */
     int ssaa;          /* PC: ANTI-ALIASING with AUTO resolution, supersampling: 0 off, 1 2x (1.5x a side), 2 4x (2x a side) */
     bool show_ping;    /* online: a small ping readout in the corner (Debug > Net Latency) */
     int show_fps;      /* 0 off, 1 FPS, 2 FPS + frame times (GAME / GX / RENDER ms) */

@@ -2,10 +2,10 @@
 #   powershell -File tools\online_multi.ps1 -layouts 1,1,1 [-secs 420] [-bot] [-testpad] [-laps 1] [-rematch 0] [-cup N] [-trick] [-tsecs 30]
 #                                                       [-battle 0..2] [-bend frame] [-course N]
 # -layouts: one entry per console, a digit of controllers for each of its karts: "1" one player, "11" two players in two karts (split screen),
-# "2" two players in one kart. The lobby is driven by MKDD_ONLINE_UITEST (no menu presses: tools\online_test.ps1 -menu covers those).
+# "2" two players in one kart, "r0" one player who rides second in console 0's kart ("r2": console 2's, by joining order). The lobby is driven by MKDD_ONLINE_UITEST (no menu presses: tools\online_test.ps1 -menu covers those).
 # The consoles run muted. The exe is build-win\MKDD-NX.exe, copied to every folder.
 param([string[]]$layouts = @("1", "1", "1"), [int]$secs = 420, [switch]$bot, [switch]$testpad, [string]$laps = "1", [string]$rematch = "", [string]$cup = "",
-      [switch]$trick, [string]$tsecs = "30", [string]$battle = "", [string]$bend = "900", [string]$course = "", [string]$quit = "", [string]$delay = "3", [string]$iso = "E:\MKDD\MKDD.iso")
+      [switch]$trick, [string]$tsecs = "30", [string]$battle = "", [string]$bend = "900", [string]$course = "", [string]$quit = "", [string]$end = "", [string]$delay = "3", [switch]$same, [string]$iso = "E:\MKDD\MKDD.iso")
 $ErrorActionPreference = "Stop"
 if ($layouts.Count -eq 1 -and $layouts[0].Contains(",")) { $layouts = $layouts[0].Split(",") }
 $n = $layouts.Count
@@ -42,9 +42,11 @@ function Start-Console($i) {
     $vars = $common.Clone()
     $vars.MKDD_ONLINE_UITEST = $(if ($i -eq 0) { "host" } else { "guest" })
     $vars.MKDD_ONLINE_NAME = $(if ($i -eq 0) { "HOST" } else { "GUEST$i" })
-    $vars.MKDD_ONLINE_LAYOUT = $layouts[$i]
+    if ($layouts[$i] -match '^r(\d+)$') { $vars.MKDD_ONLINE_RIDE = $Matches[1]; $vars.MKDD_ONLINE_LAYOUT = "1" } else { $vars.MKDD_ONLINE_LAYOUT = $layouts[$i] }
     if ($quit -match '^(\d+):(\d+)$' -and [int]$Matches[1] -eq $i) { $vars.MKDD_ONLINE_QUIT = $Matches[2] } # -quit i:frame: console i (0 the host) leaves its first race there by the in-race question
+    if ($end -match '^(\d+)(:lobby)?$' -and $i -eq 0) { $vars.MKDD_ONLINE_QUIT = $Matches[1]; $vars.MKDD_ONLINE_END = $(if ($Matches[2]) { "2" } else { "1" }) } # -end frame: the host ends the first race for everyone there (frame:lobby: it leaves there, and ends it from the lobby 5 s later)
     $vars.MKDD_ONLINE_CH = "$(($i * 4) % 20),$(($i * 4 + 1) % 20)"
+    if ($same) { $vars.MKDD_ONLINE_CH = "0,1" } # -same: every console picks Mario (two of them in one kart: the passenger becomes Luigi)
     foreach ($k in $vars.Keys) { Set-Item "Env:$k" $vars[$k] }
     try { return Start-Process -FilePath (Join-Path $dirs[$i] "MKDD-NX.exe") -ArgumentList "`"$iso`"", "--play" -WorkingDirectory $dirs[$i] -PassThru }
     finally { foreach ($k in $vars.Keys) { Remove-Item "Env:$k" -ErrorAction SilentlyContinue } }
@@ -57,7 +59,11 @@ try {
         Start-Sleep -Milliseconds 500
         if ((Test-Path $hlog) -and (Get-Item $hlog).LastWriteTime -ge $started -and (Select-String -Path $hlog -Pattern "online: UDP port" -Quiet)) { break }
     }
-    for ($i = 1; $i -lt $n; $i++) { Start-Sleep -Milliseconds 700; $procs += Start-Console $i }
+    for ($i = 1; $i -lt $n; $i++) { # one after the other: the joining order is the console number (-layouts r1, -quit 1:frame)
+        Start-Sleep -Milliseconds 700; $procs += Start-Console $i
+        $glog = Join-Path $dirs[$i] "logs\mkdd.log"
+        for ($w = 0; $w -lt 60 -and $i + 1 -lt $n; $w++) { Start-Sleep -Milliseconds 500; if ((Test-Path $glog) -and (Select-String -Path $glog -Pattern "online: joined as slot" -Quiet)) { break } }
+    }
     "started $n consoles, pids $(($procs | ForEach-Object { $_.Id }) -join ', ')"
     $want = 1 + $(if ($rematch) { [int]$rematch } else { 0 })
     $t0 = Get-Date
@@ -92,7 +98,7 @@ for ($i = 0; $i -lt $n; $i++) {
     $places += @(Select-String -Path $log -Pattern "online: race \d+ (places|trick points|battle):(.*)$" | ForEach-Object { $_.Matches[0].Groups[2].Value -replace '\(.*', '' }) -join "|"
     $setup += @(Select-String -Path $log -Pattern "online: race set up: (\d+) karts, (\d+) riders" | ForEach-Object { "$($_.Matches[0].Groups[1].Value)/$($_.Matches[0].Groups[2].Value)" }) -join ","
     $pos += , @($stats | Where-Object { $_.Line -match "kart0 at" } | ForEach-Object { ($_.Line -replace '^.*?online: (frame \d+),.*?( kart0 at)', '$1$2' -replace ' rng0.*', '') -replace ' slot \d: input.*?;', '' })
-    "CHECK console $($i) [$($layouts[$i])]: " + $(if (-not $race) { "NO RACE STARTED" } elseif ($bad) { "kart error NONZERO in $bad of $win windows" } elseif ($race -lt 1 + $(if ($rematch) { [int]$rematch } else { 0 })) { "ONLY $race race(s) of $(1 + [int]$rematch)" } elseif ($win -lt 3) { "TOO FEW KART ERROR WINDOWS ($win)" } elseif ($gave) { "INPUT GAVE UP in $gave windows" } else { "$race race(s), kart error 0 in all $win windows, ends at $e" })
+    "CHECK console $($i) [$($layouts[$i])]: " + $(if (-not $race) { "NO RACE STARTED" } elseif ($bad) { "kart error NONZERO in $bad of $win windows" } elseif ($race -lt 1 + $(if ($rematch) { [int]$rematch } else { 0 })) { "ONLY $race race(s) of $(1 + [int]$rematch)" } elseif ($win -lt 3 -and -not ($i -eq 0 -and @($layouts | Where-Object { $_ -notmatch "^r" }).Count -eq 1)) { "TOO FEW KART ERROR WINDOWS ($win)" } elseif ($gave) { "INPUT GAVE UP in $gave windows" } else { "$race race(s), kart error 0 in all $win windows, ends at $e" })
 }
 "CHECK setup: " + $(if (@($setup | Sort-Object -Unique).Count -eq 1 -and $setup[0]) { "every console built the same race ($($setup[0]) karts/riders)" } else { "DIFFER ($($setup -join ' ; '))" })
 if ($bot) { "CHECK race finish: " + $(if (@($fins | Sort-Object -Unique).Count -eq 1 -and $fins[0]) { "the same frame on every console ($($fins[0]))" } else { "DIFFER or none ($($fins -join ' ; '))" })
@@ -107,4 +113,19 @@ if ($quit -match '^(\d+):' -and $bot) {
     $li = [int]$Matches[1]; $stuck = @(); $fr = @()
     for ($i = 0; $i -lt $n; $i++) { if ($i -ne $li) { if ($fins[$i]) { $fr += $fins[$i] } else { $stuck += $i } } }
     "CHECK leaver: " + $(if ($stuck.Count) { "FAIL: console(s) $($stuck -join ',') never finished the race the leaver left" } elseif (@($fr | Sort-Object -Unique).Count -ne 1) { "FAIL: finish frames differ ($($fr -join ' ; '))" } else { "the others finished at frame $($fr[0]), the same on each" })
+}
+# -end frame: the host ended the race for everyone: every guest leaves it by itself within 2 s of play, none finishes it, and (with -rematch) the next race starts
+if ($end) {
+    $bad = @(); $at = @()
+    for ($i = 0; $i -lt $n; $i++) {
+        $log = Join-Path $dirs[$i] "logs\mkdd.log"
+        $said = @(Select-String -Path $log -Pattern "online: race \d+: the host ends it for everyone").Count
+        $m1 = Select-String -Path $log -Pattern "online: race 1: leaving at frame (\d+) \((.*)\)" | Select-Object -First 1
+        if (-not $m1) { $bad += "console $i never left"; continue }
+        $at += $m1.Matches[0].Groups[1].Value
+        if ($i -eq 0 -and $said -ne 1) { $bad += "the host did not end it" }
+        if ($i -gt 0 -and $m1.Matches[0].Groups[2].Value -ne "THE HOST ENDED THE RACE") { $bad += "console $i left for another reason: $($m1.Matches[0].Groups[2].Value)" }
+        if (-not (Select-String -Path $log -Pattern "online: back on the title screen after leaving" -Quiet)) { $bad += "console $i is not back" }
+    }
+    "CHECK host ends race: " + $(if ($bad.Count) { "FAIL: $($bad -join ', ')" } else { "everyone left (frames $($at -join ', ')) and is back at the lobby" })
 }

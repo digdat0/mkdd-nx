@@ -36,7 +36,10 @@ typedef enum {
     OUI_FAILED     /* OnlUi.reason */
 } OuiState;
 
-typedef struct { bool used, ready, me; char name[OUI_NAME]; uint8_t ch1, ch2, kart, riders; uint16_t ping_ms; bool cpu; } OuiPlayer; /* one kart of the lobby (cpu: the computer's, past nkarts) */
+typedef struct { bool used, ready, me; char name[OUI_NAME]; uint8_t ch1, ch2, kart, riders; uint16_t ping_ms; bool cpu; char name2[OUI_NAME]; /* the second rider's console, when two share the kart (else empty) */ uint8_t open; /* not picked yet: OUI_OPEN_* */ } OuiPlayer; /* one kart of the lobby (cpu: the computer's, past nkarts) */
+#define OUI_OPEN_DRIVER 1u /* (ch1, ch2, kart hold a stand-in while the bit is set: never shown as a pick) */
+#define OUI_OPEN_PASSENGER 2u
+#define OUI_OPEN_KART 4u
 typedef struct { uint8_t ch1, ch2, kart; } OuiPick; /* a kart of this console: its drivers and kart (the Wi-Fi selection's numbers, lansel_view.h) */
 #define ONL_NOT_HERE (-100) /* a course code: the host's custom track is not on this console */
 typedef struct { char name[OUI_NAME], addr[24]; uint8_t players, max; bool other; } OuiFound;
@@ -47,10 +50,15 @@ typedef struct {
     int slot, count;
     OuiPlayer pl[OUI_MAX]; /* the race's karts, in grid order (up to 8, over all consoles; count: the consoles) */
     int nkarts;
+    int people;            /* controllers over all consoles: up to 16 */
+    bool riding;           /* this console sits second in another one's kart (its own pick is the passenger, my[0].ch2) */
+    uint8_t my_shared;     /* a bit per kart of mine: another console's player is its passenger */
+    char partner[OUI_NAME]; /* ... that console (riding: the kart's owner) */
     int my_pads;           /* this console's controllers, 1..4 */
-    bool my_pairs;         /* two of them ride one kart */
+    uint8_t my_with;       /* bit per controller 1..3: it rides with the one before it (else it has a kart of its own) */
     int my_nk;             /* this console's karts */
     OuiPick my[4];
+    uint8_t my_open[4];    /* what is not picked yet on each: OUI_OPEN_* */
     int nfound;
     OuiFound found[OUI_MAX];
     int course;            /* the lobby's course code (customtrack.h); Trick Style: its trick track, 0 .. TRICK_TRACKS - 1; a battle: its arena */
@@ -87,8 +95,11 @@ void onlui_leave(void);
 bool onlui_title_item(bool *selected);
 void onlui_title_classic(void);               /* the chooser picked the game's own network mode */
 bool onlui_title_take_open(void);                      /* leave the lobby / session; back to idle */
-void onlui_choose(int kart, const OuiPick *pick); /* the drivers and kart of my kart 0..my_nk-1 (a kart the drivers cannot take is replaced) */
-void onlui_layout(int pads, bool pairs);     /* my controllers, and whether two share a kart */
+void onlui_choose(int kart, const OuiPick *pick, unsigned got); /* the drivers and kart of my kart 0..my_nk-1; got: the OUI_OPEN_* the player picked just now (a kart the new drivers cannot take is to pick again) */
+void onlui_swap(int kart);                   /* its two drivers change seats */
+void onlui_seats(int pads, unsigned with);   /* my controllers, and who rides with the one before (as my_with) */
+int onlui_free_seats(uint8_t *code, char (*name)[OUI_NAME], int max); /* the free second seats in other consoles' karts, for a console with one player */
+bool onlui_ride(uint8_t code);               /* take one of them, or (0) have a kart of my own again; false: not possible */
 void onlui_ready(bool ready);
 void onlui_set_course(int code);             /* host: a single race on this course */
 int onlui_cup_count(void);                   /* the cups to pick from: the game's four, then this console's custom cups with four courses */
@@ -101,7 +112,9 @@ void onlui_set_mode(int mode);               /* host: races, Trick Style or batt
 void onlui_set_btype(int type);              /* host: the battle type */
 void onlui_set_ex(uint32_t ex);              /* host: coins, drafting and the cheats (ONL_EX_*) */
 void onlui_set_cpus(bool on);                /* host: the computer drives the karts nobody has */
-bool onlui_quit_prompt(int *sel);            /* in a race: "leave the race?" is up, sel 0 keep racing, 1 leave */
+bool onlui_quit_prompt(int *sel, bool *host, bool *ends); /* ends: with me gone too few people are left, so leaving ends the race for all: two rows, keep and end.
+                                                           * In a race: "leave the race?" is up, sel 0 keep racing, 1 leave, 2 (host only) end it for everyone */
+bool onlui_end_race(void);                   /* host, back in the lobby while the others still race (race_live): ends it for them too */
 bool onlui_start(void);                      /* host: start the race (everyone ready, on the title screen) */
 bool onlui_force_start(void);                /* host: start it with whoever is there, ready or not (two consoles at least, on the title screen) */
 bool onlui_returning(void);                  /* a race was left or is over and the lobby is not up yet: the screen is covered until it is */

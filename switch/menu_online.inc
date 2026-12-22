@@ -4,7 +4,7 @@
  * picked here: drivers, karts, mode, track or cup, rules. */
 
 enum { OR_HOST, OR_JOIN, OR_BACK, OR_LOBBY, OR_DRIVERS, OR_RACE, OR_READY, OR_START, OR_LEAVE, OR_COUNT };
-static const char *const OR_NAME[OR_COUNT] = {"HOST", "JOIN", "BACK", "LOBBY", "DRIVERS", "RACE SETUP", "READY", "START", "LEAVE"};
+static const char *const OR_NAME[OR_COUNT] = {"HOST", "JOIN", "BACK", "PLAYERS", "DRIVERS", "RACE SETUP", "READY", "START", "LEAVE"};
 #define ON_CHAR_COLS 10
 #define ON_KART_COLS 7
 #define ON_TRACK_COLS 4
@@ -27,8 +27,13 @@ static struct {
     bool leaving;      /* B asked once in a lobby */
     int last;          /* onl_group of the state seen last */
     int pend;          /* START asked: frames left to wait for everyone's READY (the host's own is made on the press) */
+    bool ending;       /* START asked once to end the race the others are still in (the host left it) */
+    int ask;           /* a question over the page (OA_*), its row, and whose seat (controller) */
+    int ask_sel, ask_pad;
     bool asked;        /* START found someone not ready and said so: the next START goes without them */
 } s_on;
+
+enum { OA_NONE, OA_TEAM, OA_SEAT };
 
 /* the states that share a rail: looking around, in a lobby, waiting */
 static int onl_group(OuiState s) { return s == OUI_LOBBY ? 1 : s == OUI_JOINING || s == OUI_STARTING || s == OUI_RACING ? 2 : 0; }
@@ -86,7 +91,8 @@ static void onl_enter(int sec) {
     s_on.in = true, s_on.cur = 0, s_on.grid = false;
     if (sec == OR_DRIVERS) {
         if (s_on.which >= s_ou.my_nk) s_on.which = 0;
-        s_on.grid = true, s_on.gcur = s_ou.my[s_on.which].ch1;
+        s_on.cur = s_ou.riding ? 1 : 0; /* (the passenger of somebody's kart picks that seat only) */
+        s_on.grid = true, s_on.gcur = s_ou.riding ? s_ou.my[0].ch2 : s_ou.my[s_on.which].ch1;
     } else if (sec == OR_RACE) {
         s_on.step = s_ou.host ? 0 : 2; /* (the others only look: the rules, with what is picked over them) */
         s_on.cur = s_ou.host ? s_ou.mode : 0;
@@ -109,8 +115,15 @@ static void onl_toggle_ready(void) {
 /* true: the screen closed (the race is starting) */
 static bool onl_try_start(uint64_t held) {
     if (!s_ou.host) return false;
+    if (s_ou.race_live) { /* the host left a race the others are still in: the button ends it for them too */
+        if (!s_on.ending) s_on.ending = true, onl_say("PRESS AGAIN TO END THE RACE FOR EVERYONE");
+        else s_on.ending = false, s_notice[0] = 0, onlui_end_race();
+        return false;
+    }
+    s_on.ending = false;
     if (s_ou.count < 2) onl_say("WAITING FOR A SECOND CONSOLE");
     else if (!s_ou.at_title) onl_say("START FROM THE TITLE SCREEN");
+    else if (s_ou.nkarts < 2 && !s_ou.cpus) onl_say("ONE KART ONLY: TURN ON COMPUTER KARTS IN THE RULES");
     else if (s_ou.can_start) { if (onlui_start()) return onl_menu_close(held), true; }
     else if (!s_ou.want_ready && !s_ou.picked) onl_say("PICK YOUR DRIVERS AND KART FIRST");
     else if (!s_ou.want_ready) onlui_ready(true), s_on.pend = 30, s_on.asked = false; /* (START readies the host too) */
@@ -131,9 +144,19 @@ static bool onl_start_pending(uint64_t held) {
     return false;
 }
 
+/* a kart two consoles share: the driver and the kart are its owner's to pick, the passenger the other one's. true: said so */
+static bool onl_not_mine(int slot) {
+    if (s_ou.riding && slot != 1) return onl_say("THE DRIVER PICKS THAT: THE PASSENGER IS YOURS"), true;
+    if (!s_ou.riding && (s_ou.my_shared >> s_on.which & 1) && slot == 1) return onl_say("YOUR PARTNER PICKS THE PASSENGER"), true;
+    return false;
+}
 static void onl_pick_choice(int i) { /* the DRIVERS grid: choice i for the slot the cursor was on */
     OuiPick pk = s_ou.my[s_on.which];
+    if (onl_not_mine(s_on.cur)) return;
+    const unsigned open = s_ou.my_open[s_on.which];
+    if ((s_ou.riding && !(open & OUI_OPEN_DRIVER) && i == pk.ch1) || (s_on.cur == 0 && (s_ou.my_shared >> s_on.which & 1) && !(open & OUI_OPEN_PASSENGER) && i == pk.ch2)) { onl_say("YOUR PARTNER HAS THAT DRIVER"); return; }
     if (s_on.cur == 2) {
+        if (open & (s_ou.my_shared >> s_on.which & 1 ? OUI_OPEN_DRIVER : OUI_OPEN_DRIVER | OUI_OPEN_PASSENGER)) { onl_say("PICK THE DRIVERS FIRST"); return; } /* (they decide the karts) */
         LsvPlayer q = {0};
         int list[LSV_KARTS], nl;
         q.stage = 2, q.ch[0] = pk.ch1, q.ch[1] = pk.ch2;
@@ -145,10 +168,13 @@ static void onl_pick_choice(int i) { /* the DRIVERS grid: choice i for the slot 
     } else if (s_on.cur == 0) pk.ch1 = (uint8_t)i;
     else pk.ch2 = (uint8_t)i;
     if (s_on.cur < 2) onlui_sound(ONL_SE_VOICE + ONL_VOICE[i % LSV_CHARS]), s_voiced = true;
-    onlui_choose(s_on.which, &pk);
+    onlui_choose(s_on.which, &pk, 1u << s_on.cur);
+    onlui_get(&s_ou); /* (new drivers may have changed the kart) */
     s_notice[0] = 0;
+    if (s_ou.riding) { s_on.grid = false, s_on.ask = OA_TEAM, s_on.ask_sel = 0; return; }
+    if (s_on.cur == 0 && (s_ou.my_shared >> s_on.which & 1)) s_on.cur = 1; /* (past the partner's seat) */
     if (s_on.cur < 2) s_on.cur++, s_on.gcur = s_on.cur == 2 ? s_ou.my[s_on.which].kart : s_ou.my[s_on.which].ch2; /* on to the next slot */
-    else s_on.grid = false;
+    else s_on.grid = false, s_on.ask = OA_TEAM, s_on.ask_sel = 0; /* all picked: said so, and A is the way on */
 }
 
 static void onl_change_rule(int id, int dir) {
@@ -206,6 +232,83 @@ static void onl_change_cheat(int row, int dir) {
 
 static int onl_found_count(void) { return s_ou.nfound < 6 ? s_ou.nfound : 6; }
 
+/* ---- who plays on this console, and where they sit ----
+ * A second controller presses A in the lobby and is asked: a kart of its own, or with the player before it. The PLAYERS row shows everyone here; A on one asks again. */
+static int s_on_pad = -1; /* the controller that picked last on the DRIVERS page */
+static int onl_kart_of(int pad) { /* the kart (0..my_nk-1) controller `pad` sits in */
+    int k = 0;
+    for (int p = 1; p <= pad; p++) k += !(s_ou.my_with >> p & 1);
+    return k;
+}
+enum { OK_OWN = 256, OK_WITH, OK_OUT }; /* a row's meaning; below: a free seat's code (onlui_ride) */
+#define ONL_ASK_MAX 40
+static int onl_seat_rows(int pad, int *code, char (*name)[40]) {
+    int n = 0;
+    if (pad == 0) { /* alone here: a kart of its own or a seat on another console's */
+        uint8_t c[ONL_ASK_MAX - 1];
+        char nm[ONL_ASK_MAX - 1][OUI_NAME], up[OUI_NAME];
+        code[n] = OK_OWN, snprintf(name[n++], sizeof name[0], "OWN KART");
+        const int nf = onlui_free_seats(c, nm, ONL_ASK_MAX - 1);
+        for (int i = 0; i < nf; i++) upper(up, sizeof up, nm[i]), code[n] = c[i], snprintf(name[n++], sizeof name[0], "WITH %s", up);
+        return n;
+    }
+    code[n] = OK_OWN, snprintf(name[n++], sizeof name[0], "OWN KART");
+    if (!(s_ou.my_with >> (pad - 1) & 1) && !(s_ou.my_shared >> onl_kart_of(pad - 1) & 1)) code[n] = OK_WITH, snprintf(name[n++], sizeof name[0], "WITH PLAYER %d", pad);
+    if (pad == s_ou.my_pads - 1) code[n] = OK_OUT, snprintf(name[n++], sizeof name[0], "STOP PLAYING"); /* (the last one: the others keep their numbers) */
+    return n;
+}
+static void onl_ask_seat(int pad) {
+    int code[ONL_ASK_MAX];
+    char name[ONL_ASK_MAX][40];
+    if (pad && s_ou.riding) { onl_say("PLAYER 1 RIDES ELSEWHERE: TAKE A KART OF YOUR OWN FIRST"); return; }
+    if (pad > s_ou.my_pads) { char v[40]; snprintf(v, sizeof v, "PLAYER %d JOINS FIRST", s_ou.my_pads + 1), onl_say(v); return; }
+    if (!pad && s_ou.my_pads > 1) { onl_say("PLAYER 1 DRIVES: PICK PLAYER 2 TO CHANGE SEATS"); return; }
+    if (!pad && !s_ou.riding && onl_seat_rows(0, code, name) < 2) { onl_say(s_ou.my_shared ? "YOUR KART IS FULL AND NO OTHER HAS A FREE SEAT" : "NO OTHER KART HAS A FREE SEAT"); return; }
+    s_on.ask = OA_SEAT, s_on.ask_pad = pad, s_on.ask_sel = pad && pad < s_ou.my_pads && (s_ou.my_with >> pad & 1) ? 1 : 0;
+    rt_log("menu: online: player %d is asked where to sit", pad + 1);
+}
+static void onl_ask_press(bool up, bool dn, bool lf, bool rt, bool a, bool b) {
+    if (s_ou.state != OUI_LOBBY) { s_on.ask = OA_NONE; return; }
+    if (s_on.ask == OA_TEAM) {
+        if (lf || rt || up || dn) s_on.ask_sel ^= 1;
+        else if (b || (a && s_on.ask_sel)) s_on.ask = OA_NONE, s_on.grid = true; /* still on the page, on what was picked last */
+        else if (a) {
+            s_on.ask = OA_NONE;
+            for (int j = 1; j < s_ou.my_nk; j++) { /* another kart of this console still to pick for */
+                const int i = (s_on.which + j) % s_ou.my_nk;
+                if (!(s_ou.my_open[i] & ~(s_ou.my_shared >> i & 1 ? OUI_OPEN_PASSENGER : 0u))) continue;
+                s_on.which = i, s_on.cur = 0, s_on.grid = true, s_on.gcur = s_ou.my[i].ch1;
+                s_on_pad = s_mpl & 3; /* (player 1 may go on and pick for it, as after L R: not taken back to its own kart) */
+                return;
+            }
+            int ids[OR_COUNT];
+            const int n = onl_rail(ids);
+            s_on.in = s_on.grid = false;
+            for (int i = 0; i < n; i++) if (ids[i] == OR_READY) s_on.rail = i; /* the next thing to press */
+            rt_log("menu: online: team confirmed");
+        }
+        return;
+    }
+    int code[ONL_ASK_MAX];
+    char name[ONL_ASK_MAX][40];
+    const int pad = s_on.ask_pad, n = onl_seat_rows(pad, code, name);
+    if (pad > s_ou.my_pads || n < 1) { s_on.ask = OA_NONE; return; }
+    if (s_on.ask_sel >= n) s_on.ask_sel = n - 1;
+    if (b) s_on.ask = OA_NONE;
+    else if (up) s_on.ask_sel = (s_on.ask_sel + n - 1) % n;
+    else if (dn) s_on.ask_sel = (s_on.ask_sel + 1) % n;
+    else if (a) {
+        const int c = code[s_on.ask_sel], pads = pad < s_ou.my_pads ? s_ou.my_pads : pad + 1;
+        unsigned with = s_ou.my_with;
+        s_on.ask = OA_NONE;
+        if (!pad) { if ((c != OK_OWN || s_ou.riding) && !onlui_ride(c == OK_OWN ? 0 : (uint8_t)c)) onl_say(c == OK_OWN ? "NO KART IS FREE" : "SOMEBODY ELSE TOOK THAT SEAT"); }
+        else if (c == OK_OUT) onlui_seats(s_ou.my_pads - 1, with & ~(1u << pad));
+        else onlui_seats(pads, c == OK_WITH ? (with | 1u << pad) & ~(2u << pad) : with & ~(1u << pad));
+        onlui_get(&s_ou);
+        if (s_on.which >= s_ou.my_nk) s_on.which = 0;
+    }
+}
+
 /* one frame's presses on the screen; true: it closed */
 static bool onl_press(uint64_t down, uint64_t held) {
     const bool up = down & (HidNpadButton_Up | HidNpadButton_StickLUp), dn = down & (HidNpadButton_Down | HidNpadButton_StickLDown);
@@ -228,12 +331,13 @@ static bool onl_press(uint64_t down, uint64_t held) {
     int ids[OR_COUNT], n = onl_rail(ids);
     if (s_on.last != onl_group(s_ou.state)) { /* the session moved on: the cursor back to the rail's top */
         s_on.last = onl_group(s_ou.state);
-        s_on.rail = 0, s_on.step = 0, s_on.in = s_on.grid = s_on.picker = s_on.cheats = s_on.leaving = false;
+        s_on.rail = 0, s_on.step = 0, s_on.in = s_on.grid = s_on.picker = s_on.cheats = s_on.leaving = false, s_on.ask = OA_NONE;
     }
     if (s_on.rail >= n) s_on.rail = n - 1;
     const int sec = ids[s_on.rail];
 
     if (onl_start_pending(held)) return true;
+    if (s_on.ask) { onl_ask_press(up, dn, lf, rt, a, b); return false; }
     if (s_ou.state == OUI_LOBBY && !s_on.picker && !s_on.cheats) {
         if ((down & HidNpadButton_X) && !onl_full_page(sec)) onl_toggle_ready(); /* (X is the page's own there) */
         if ((down & HidNpadButton_Plus) && onl_try_start(held)) return true;
@@ -279,8 +383,8 @@ static bool onl_press(uint64_t down, uint64_t held) {
     }
 
     if (!s_on.in) { /* the rail */
-        if (up) s_on.rail = (s_on.rail + n - 1) % n, s_on.leaving = false;
-        if (dn) s_on.rail = (s_on.rail + 1) % n, s_on.leaving = false;
+        if (up) s_on.rail = (s_on.rail + n - 1) % n, s_on.leaving = s_on.ending = false;
+        if (dn) s_on.rail = (s_on.rail + 1) % n, s_on.leaving = s_on.ending = false;
         const int to = ids[s_on.rail];
         /* (the rail only moves up and down: a page is entered by A, so right can't pull the player into it) */
         if (b) {
@@ -327,22 +431,23 @@ static bool onl_press(uint64_t down, uint64_t held) {
             s_on.in = false;
         }
     } else if (sec == OR_LOBBY) { /* the controllers on this console */
-        const int nc = s_ou.my_pads > 1 ? 2 : 1;
+        const int nc = s_ou.my_pads + (s_ou.my_pads < 4 && !s_ou.riding); /* the ones who play, and the next free place */
+        if (s_on.cur >= nc) s_on.cur = nc - 1;
         if (b || (lf && s_on.cur == 0)) s_on.in = false;
         else if (lf) s_on.cur--;
         else if (rt && s_on.cur + 1 < nc) s_on.cur++;
-        else if (a && s_on.cur == 0) onlui_layout(s_ou.my_pads % 4 + 1, s_ou.my_pairs);
-        else if (a) onlui_layout(s_ou.my_pads, !s_ou.my_pairs);
+        else if (a) onl_ask_seat(s_on.cur);
     } else if (sec == OR_DRIVERS) {
         if (s_on.which >= s_ou.my_nk) s_on.which = 0;
         if ((down & (HidNpadButton_L | HidNpadButton_R)) && s_ou.my_nk > 1) {
             s_on.which = (s_on.which + 1) % s_ou.my_nk;
             s_on.cur = 0, s_on.grid = true, s_on.gcur = s_ou.my[s_on.which].ch1;
+        } else if ((down & HidNpadButton_X) && (s_ou.riding || (s_ou.my_shared >> s_on.which & 1))) {
+            onl_say("THE KART IS SHARED: SWAP SEATS IN THE RACE");
         } else if (down & HidNpadButton_X) { /* the two change seats */
-            OuiPick pk = s_ou.my[s_on.which];
-            const uint8_t t = pk.ch1;
-            pk.ch1 = pk.ch2, pk.ch2 = t;
-            onlui_choose(s_on.which, &pk);
+            onlui_swap(s_on.which);
+            onlui_get(&s_ou);
+            const OuiPick pk = s_ou.my[s_on.which];
             if (s_on.grid && s_on.cur < 2) s_on.gcur = s_on.cur ? pk.ch2 : pk.ch1;
             s_notice[0] = 0;
             rt_log("menu: online: seats swapped (%d %d)", pk.ch1, pk.ch2);
@@ -350,7 +455,7 @@ static bool onl_press(uint64_t down, uint64_t held) {
             if (b || (lf && s_on.cur == 0)) s_on.in = false;
             else if (lf) s_on.cur--;
             else if (rt && s_on.cur < 2) s_on.cur++;
-            else if (a || dn) {
+            else if ((a || dn) && !onl_not_mine(s_on.cur)) {
                 const OuiPick *pk = &s_ou.my[s_on.which];
                 s_on.grid = true, s_on.gcur = s_on.cur == 2 ? pk->kart : s_on.cur == 1 ? pk->ch2 : pk->ch1;
             }
@@ -399,24 +504,32 @@ static bool onl_press(uint64_t down, uint64_t held) {
 static bool onl_input(uint64_t down, uint64_t held);
 /* A second (third, fourth) controller of this console picks its own kart's drivers and kart on the DRIVERS page: pad p is kart p.
  * Only the picking keys are its: the screen's own (L R, + -) stay with the player whose menu this is. */
-static int s_on_pad = -1; /* the controller that picked last on the DRIVERS page */
 static void onl_input_extra(int pad, uint64_t down) {
     const bool own = pad == (s_mpl & 3); /* the menu's own player: its keys go on through onl_input, only its kart is the pad's */
-    if (!down || s_ou.state != OUI_LOBBY || s_on.scr == OS_CHOOSE || s_on.picker || s_on.cheats || !s_on.in) return;
+    if (!down || s_ou.state != OUI_LOBBY || s_on.scr == OS_CHOOSE || s_on.picker || s_on.cheats) return;
+    if (s_on.ask) { /* anyone here may answer */
+        if (!own) onl_input(down & ~(uint64_t)(HidNpadButton_L | HidNpadButton_R | HidNpadButton_Plus | HidNpadButton_Minus | HidNpadButton_X), 0);
+        return;
+    }
     int ids[OR_COUNT];
     const int n = onl_rail(ids), at = s_on.rail < n ? s_on.rail : n - 1;
-    if (ids[at] != OR_DRIVERS || pad >= s_ou.my_nk) return;
+    if (!onl_full_page(ids[at])) { /* the lobby: another controller joins, or asks for another seat */
+        if (!own && (down & HidNpadButton_A)) onl_ask_seat(pad), onlui_sound(s_on.ask ? ONL_SE_OPEN : ONL_SE_NO);
+        return;
+    }
+    if (ids[at] != OR_DRIVERS || pad >= s_ou.my_pads) return;
+    const int mine = onl_kart_of(pad);
     if (own) { /* (L R pick the kart by hand: that is its choice from then on) */
         if (down & (HidNpadButton_L | HidNpadButton_R)) s_on_pad = pad;
-        else if (s_on_pad != pad && s_ou.my_nk > 1 && s_on.which != pad) s_on_pad = pad, s_on.which = pad, s_on.cur = 0, s_on.grid = true, s_on.gcur = s_ou.my[pad].ch1;
+        else if (s_on_pad != pad && s_ou.my_nk > 1 && s_on.which != mine) s_on_pad = pad, s_on.which = mine, s_on.cur = 0, s_on.grid = true, s_on.gcur = s_ou.my[mine].ch1;
         return;
     }
     down &= ~(uint64_t)(HidNpadButton_L | HidNpadButton_R | HidNpadButton_Plus | HidNpadButton_Minus | HidNpadButton_B);
     if (!down) return;
     s_on_pad = pad;
-    if (s_on.which != pad) s_on.which = pad, s_on.cur = 0, s_on.grid = true, s_on.gcur = s_ou.my[pad].ch1;
+    if (s_on.which != mine) s_on.which = mine, s_on.cur = 0, s_on.grid = true, s_on.gcur = s_ou.my[mine].ch1;
     onl_input(down, down);
-    rt_log("menu: online: pad %d picked for kart %d", pad, pad);
+    rt_log("menu: online: pad %d picked for kart %d", pad, mine);
 }
 static bool onl_input(uint64_t down, uint64_t held) {
     if (!down) return onl_press(down, held);
@@ -455,30 +568,50 @@ static uint32_t s_onl_t;    /* this screen's own frame count: s_anim is set over
 
 static float s_pop_x, s_pop_y;
 static uint32_t s_pop_t;
+static void onl_box(float x, float y, float w, float h, float r, uint32_t c) { round_box(OX(x), OY(y), OS(w), OS(h), OS(r), c); }
 static void onl_card(float x, float y, float w, float h, bool sel, bool on) {
     float p = 0;
     if (sel) {
         if (x != s_pop_x || y != s_pop_y) s_pop_x = x, s_pop_y = y, s_pop_t = s_anim;
         if (s_anim - s_pop_t < 10) p = 7.0f * sinf(3.14159265f * (float)(s_anim - s_pop_t + 1) / 11.0f);
     }
+    if (on) { /* being chosen for (the grid's cursor is at work): a flashing outline and card, as the picked button (onl_nav) */
+        const bool lit = sinf((float)s_anim * 0.12f) > 0;
+        onl_box(x - 9, y - 9, w + 18, h + 18, 21, 0x0C1E66FFu);
+        onl_box(x - 6, y - 6, w + 12, h + 12, 19, lit ? 0xFFFFFFFFu : 0xFFD838FFu);
+        onl_box(x, y, w, h, 14, lit ? 0x3A70F0FFu : 0x2450C4FFu); /* (dark enough for the white names on it) */
+        return;
+    }
     tp_glass(OX(x - p), OY(y - p), OS(w + 2 * p), OS(h + 2 * p), onl_k, sel);
-    if (on) round_box(OX(x - p), OY(y - p), OS(w + 2 * p), OS(h + 2 * p), OS(14), 0x2C58D8FFu);
 }
-/* a button of the left rail (its own look, blue on the yellow strip): the picked one pops in and pulses in a lighter blue, one entered goes dark */
-static void onl_nav(float x, float y, float w, float h, bool sel, bool on) {
+/* colour c, k of the way to colour to (alpha kept) */
+static uint32_t onl_mix(uint32_t c, uint32_t to, float k) {
+    uint32_t r = c & 0xFFu;
+    for (int sh = 8; sh < 32; sh += 8) {
+        const float a = (float)(c >> sh & 0xFFu), b = (float)(to >> sh & 0xFFu);
+        r |= (uint32_t)(a + (b - a) * k + 0.5f) << sh;
+    }
+    return r;
+}
+#define ONL_BLUE 0x2C58D8FFu
+/* a button of the left rail (its own look on the yellow strip: blue, or base for one that stands out): the picked one pops in and pulses in a
+ * lighter shade of its colour, one entered goes dark. (Nothing may be painted over it after: that hid the pulse of READY, START and LEAVE.) */
+static void onl_nav(float x, float y, float w, float h, bool sel, bool on, uint32_t base) {
     float p = 0;
     if (sel) {
         if (x != s_pop_x || y != s_pop_y) s_pop_x = x, s_pop_y = y, s_pop_t = s_anim;
         if (s_anim - s_pop_t < 10) p = 7.0f * sinf(3.14159265f * (float)(s_anim - s_pop_t + 1) / 11.0f);
     }
-    const uint32_t fill = on ? 0x1A3AA0FFu : sel ? (sinf((float)s_anim * 0.12f) > 0 ? 0x5C94FFFFu : 0x3A70F0FFu) : 0x2C58D8FFu;
-    round_box(OX(x - p - 3), OY(y - p - 3), OS(w + 2 * p + 6), OS(h + 2 * p + 6), OS(17), sel || on ? 0x0C1E66FFu : 0x1A3AA0FFu);
-    round_box(OX(x - p), OY(y - p), OS(w + 2 * p), OS(h + 2 * p), OS(14), fill);
+    const bool blue = base == ONL_BLUE, lit = sinf((float)s_anim * 0.12f) > 0;
+    const uint32_t dark = blue ? 0x1A3AA0FFu : onl_mix(base, 0x000000FFu, 0.35f), rim = blue ? 0x0C1E66FFu : onl_mix(base, 0x000000FFu, 0.65f);
+    const uint32_t fill = on ? dark : !sel ? base : blue ? (lit ? 0x5C94FFFFu : 0x3A70F0FFu) : onl_mix(base, 0xFFFFFFFFu, 0);
+    const uint32_t shade = blue || on || !sel ? fill : lit ? onl_mix(base, 0xFFFFFFFFu, 0.16f) : dark; /* (not much lighter: the picked name is yellow) */
+    round_box(OX(x - p - 3), OY(y - p - 3), OS(w + 2 * p + 6), OS(h + 2 * p + 6), OS(17), sel || on ? rim : dark);
+    round_box(OX(x - p), OY(y - p), OS(w + 2 * p), OS(h + 2 * p), OS(14), shade);
 }
 static void onl_label(float cx, float y, float size, float maxw, bool hi, const char *s) {
     tp_text_c(OX(cx), OY(y), OS(size), OS(maxw), hi ? C_TITLE_T : TP_NAME_T, hi ? C_TITLE_B : TP_NAME_B, s);
 }
-static void onl_box(float x, float y, float w, float h, float r, uint32_t c) { round_box(OX(x), OY(y), OS(w), OS(h), OS(r), c); }
 static void onl_left(float x, float y, float size, float maxw, bool hi, const char *s) { /* from x on */
     float sz = OS(size);
     const float wd = mtext_w(s, sz);
@@ -637,7 +770,7 @@ static void onl_draw_choose(void) {
     onl_icons_load();
     static const char *const NAME[2] = {SW_PC("WI-FI MODE", "LAN MODE"), "ONLINE PARTY"};
     static const char *const LINE[2][4] = {{"THE GAME'S OWN NETWORK MODE", "UP TO 8 CONSOLES", "THE GAME'S CHARACTER SELECT", "AND ITS COURSES"},
-                                           {"THE FULL GAME TOGETHER", "CUPS, BATTLE, TRICK STYLE", "SPLIT SCREEN, UP TO 8 KARTS", "ONE LOBBY FOR EVERYTHING"}};
+                                           {"THE FULL GAME TOGETHER", "CUPS, BATTLE, TRICK STYLE", "8 KARTS, UP TO 16 PLAYERS", "ONE LOBBY FOR EVERYTHING"}};
     for (int i = 0; i < 2; i++) {
         const float x = i ? 660 : 140;
         const bool sel = s_on.choose == i, off = i == 0 ? !g_lan_on : g_mod != 0;
@@ -653,6 +786,12 @@ static void onl_draw_choose(void) {
 static const uint32_t ONL_PCOL[OUI_MAX] = {0xE0A818FFu, 0x3070F0FFu, 0xE83830FFu, 0x30B048FFu, 0xF08020FFu, 0xA050D0FFu, 0x28B8C8FFu, 0xE860A0FFu};
 
 /* the lobby as a starting grid: two columns of four places */
+/* a place with nothing picked for it yet */
+static void onl_unpicked(float cx, float cy, float d) {
+    onl_box(cx - d / 2, cy - d / 2, d, d, d * 0.22f, 0x5C78C0FFu);
+    onl_box(cx - d / 2 + 2, cy - d / 2 + 2, d - 4, d - 4, d * 0.2f, 0x101C4CFFu);
+    onl_label(cx, cy - d * 0.3f, d * 0.6f, d, false, "?");
+}
 static void onl_draw_lobby(bool focus) {
     const OnlUi *u = &s_ou;
     for (int i = 0; i < OUI_MAX; i++) {
@@ -674,15 +813,23 @@ static void onl_draw_lobby(bool focus) {
         onl_label(x + 39, y + 34, 48, 56, false, num);
         upper(nm, sizeof nm, p->name);
         onl_left(x + 84, y + 26, 32, 110, p->me, nm);
-        if (u->cup && u->cup_done) snprintf(line, sizeof line, "%u PTS", u->cup_points[i]);
+        if (p->name2[0]) { /* two consoles: both names, and the points on the second line's end */
+            char n2[20];
+            upper(n2, sizeof n2, p->name2);
+            if (u->cup && u->cup_done) snprintf(line, sizeof line, "+%.14s %u PTS", n2, (unsigned)u->cup_points[i]);
+            else snprintf(line, sizeof line, "+ %s", n2);
+        } else if (u->cup && u->cup_done) snprintf(line, sizeof line, "%u PTS", u->cup_points[i]);
         else if (p->cpu) line[0] = 0;
         else if (p->riders == 2) snprintf(line, sizeof line, "2 ABOARD");
         else if (p->me) snprintf(line, sizeof line, "YOU");
         else snprintf(line, sizeof line, "%u MS", p->ping_ms);
         onl_left(x + 84, y + 68, 20, 108, false, line);
-        ls_icon(false, p->ch1 % LSV_CHARS, OX(x + 232), OY(y + 56), OS(76), onl_k, 0xFFFFFFFFu);
-        ls_icon(false, p->ch2 % LSV_CHARS, OX(x + 302), OY(y + 56), OS(76), onl_k, 0xFFFFFFFFu);
-        ls_icon(true, p->kart % LSV_KARTS, OX(x + 384), OY(y + 56), OS(84), onl_k, 0xFFFFFFFFu);
+        if (p->open & OUI_OPEN_DRIVER) onl_unpicked(x + 232, y + 56, 58);
+        else ls_icon(false, p->ch1 % LSV_CHARS, OX(x + 232), OY(y + 56), OS(76), onl_k, 0xFFFFFFFFu);
+        if (p->open & OUI_OPEN_PASSENGER) onl_unpicked(x + 302, y + 56, 58);
+        else ls_icon(false, p->ch2 % LSV_CHARS, OX(x + 302), OY(y + 56), OS(76), onl_k, 0xFFFFFFFFu);
+        if (p->open & OUI_OPEN_KART) onl_unpicked(x + 376, y + 56, 58);
+        else ls_icon(true, p->kart % LSV_KARTS, OX(x + 384), OY(y + 56), OS(84), onl_k, 0xFFFFFFFFu);
         if (!p->cpu && p->ready) { /* the stamp */
             onl_box(x + w - 62, y - 1, 70, 46, 23, 0xFFFFFFFFu);
             onl_box(x + w - 58, y + 3, 62, 38, 19, 0x1C9C48FFu);
@@ -690,22 +837,36 @@ static void onl_draw_lobby(bool focus) {
         }
     }
     char v[40];
-    snprintf(v, sizeof v, "YOUR PLAYERS: %d", u->my_pads);
-    onl_card(276, 614, 236, 40, focus && s_on.cur == 0, false);
-    onl_label(394, 622, 24, 220, focus && s_on.cur == 0, v);
-    if (u->my_pads > 1) {
-        onl_card(524, 614, 236, 40, focus && s_on.cur == 1, false);
-        onl_label(642, 622, 24, 220, focus && s_on.cur == 1, u->my_pairs ? "TWO TO A KART: YES" : "TWO TO A KART: NO");
+    for (int p = 0; p < 4 && p <= u->my_pads && !(p && u->riding); p++) { /* who plays here, and the next free place */
+        const float x = 276 + 244.6f * (float)p;
+        const bool sel = focus && s_on.cur == p, in = p < u->my_pads;
+        char pn[20], num[4];
+        upper(pn, sizeof pn, u->partner);
+        onl_card(x, 614, 236, 42, sel, false);
+        onl_box(x + 5, 619, 44, 32, 8, in ? ONL_PCOL[p] : 0x3C5498FFu);
+        snprintf(num, sizeof num, "P%d", p + 1);
+        onl_label(x + 27, 624, 24, 40, false, num);
+        if (!in) snprintf(v, sizeof v, "PRESS A TO JOIN");
+        else if (!p && u->riding) snprintf(v, sizeof v, "WITH %s", pn);
+        else if (u->my_with >> p & 1) snprintf(v, sizeof v, "WITH P%d", p);
+        else if (u->my_shared >> onl_kart_of(p) & 1 && u->partner[0]) snprintf(v, sizeof v, "WITH %s", pn);
+        else snprintf(v, sizeof v, "OWN KART");
+        onl_label(x + 141, 624, 24, 172, sel, v);
     }
-    char addr[64]; /* below the grid, out of the cards' way */
-    snprintf(addr, sizeof addr, u->host ? "HOSTING AT %s" : "IN THE LOBBY", u->addr);
-    onl_label(1011, 622, 22, 450, false, addr);
 }
 
-/* one seat of the kart: the driver, the special item */
-static void onl_draw_seat(float x, const char *label, int ch, bool sel, bool on, bool special) {
+/* one seat of the kart: the driver, the special item. open: nobody is picked for it: empty, or (on: the grid's cursor is choosing) the one under the cursor */
+static void onl_draw_seat(float x, const char *label, int ch, bool sel, bool on, bool special, bool open) {
     onl_card(x, 186, 300, 262, sel, on);
     onl_label(x + 150, 194, 26, 280, sel || on, label);
+    if (open) {
+        if (on) ls_icon(false, ch, OX(x + 150), OY(296), OS(144), onl_k, 0xFFFFFFFFu);
+        else onl_unpicked(x + 150, 296, 104);
+        onl_label(x + 150, 366, 44, 284, on, on ? LSV_CHAR_NAMES[ch] : "NOT PICKED");
+        onl_box(x + 16, 414, 268, 28, 14, 0x163282FFu);
+        onl_label(x + 150, 418, 20, 250, false, on ? "PRESS A TO PICK" : "CHOOSE A CHARACTER");
+        return;
+    }
     ls_icon(false, ch, OX(x + 150), OY(296), OS(144), onl_k, 0xFFFFFFFFu);
     onl_label(x + 150, 366, 44, 284, sel || on, LSV_CHAR_NAMES[ch]);
     onl_box(x + 16, 414, 268, 28, 14, 0x163282FFu);
@@ -728,13 +889,16 @@ static void onl_draw_drivers(void) {
     const int ch1 = (s_on.grid && slot == 0 ? s_on.gcur : pk->ch1) % LSV_CHARS, ch2 = (s_on.grid && slot == 1 ? s_on.gcur : pk->ch2) % LSV_CHARS;
     const int kart = (s_on.grid && slot == 2 ? s_on.gcur : pk->kart) % LSV_KARTS;
     const bool special = (u->ex & ONL_EX_SPECIAL) != 0;
-    onl_draw_seat(40, "DRIVER", ch1, !s_on.grid && slot == 0, s_on.grid && slot == 0, special);
-    onl_draw_seat(360, "PASSENGER", ch2, !s_on.grid && slot == 1, s_on.grid && slot == 1, special);
+    const unsigned open = u->my_open[which];
+    const bool no1 = open & OUI_OPEN_DRIVER, no2 = open & OUI_OPEN_PASSENGER, nok = open & OUI_OPEN_KART, look = s_on.grid && slot == 2;
+    onl_draw_seat(40, "DRIVER", ch1, !s_on.grid && slot == 0, s_on.grid && slot == 0, special, no1);
+    onl_draw_seat(360, "PASSENGER", ch2, !s_on.grid && slot == 1, s_on.grid && slot == 1, special, no2);
     onl_card(680, 186, 560, 262, !s_on.grid && slot == 2, s_on.grid && slot == 2);
     onl_label(960, 194, 26, 500, slot == 2, "KART");
-    ls_icon(true, kart, OX(808), OY(308), OS(172), onl_k, 0xFFFFFFFFu);
-    onl_label(808, 400, 38, 250, slot == 2, LSV_KART_NAMES[kart]);
-    const uint8_t *st = onl_kart_stats(kart);
+    const bool none = nok && !look; /* nothing to show stats of: the middle of the card */
+    if (none) onl_unpicked(960, 308, 120), onl_label(960, 400, 38, 500, slot == 2, "NOT PICKED");
+    else ls_icon(true, kart, OX(808), OY(308), OS(172), onl_k, 0xFFFFFFFFu), onl_label(808, 400, 38, 250, slot == 2, LSV_KART_NAMES[kart]);
+    const uint8_t *st = none ? NULL : onl_kart_stats(kart);
     static const char *const STAT[3] = {"SPEED", "PICKUP", "WEIGHT"};
     for (int i = 0; st && i < 3; i++) {
         const float y = 252 + 54 * (float)i;
@@ -744,7 +908,7 @@ static void onl_draw_drivers(void) {
     if (slot < 2) { /* the drivers, the driver's and the passenger's marked */
         for (int i = 0; i < LSV_CHARS; i++) {
             const float x = 70 + 114 * (float)(i % ON_CHAR_COLS), y = 468 + 94 * (float)(i / ON_CHAR_COLS);
-            const bool cur = s_on.grid && s_on.gcur == i, one = i == pk->ch1, two = i == pk->ch2;
+            const bool cur = s_on.grid && s_on.gcur == i, one = !no1 && i == pk->ch1, two = !no2 && i == pk->ch2;
             if (cur) onl_box(x - 10, y - 10, 122, 104, 17, sinf((float)s_anim * 0.12f) > 0 ? 0xFFFFFFFFu : 0xFFF080FFu);
             if (one || two) onl_box(x - 6, y - 6, 114, 96, 14, one ? ONL_PCOL[0] : ONL_PCOL[1]);
             onl_box(x, y, 102, 84, 10, 0x0A1A58FFu);
@@ -764,7 +928,7 @@ static void onl_draw_drivers(void) {
             bool may = false;
             for (int j = 0; j < nl; j++) may = may || list[j] == i;
             if (s_on.grid && s_on.gcur == i) onl_box(x - 6, y - 6, 168, 68, 15, sinf((float)s_anim * 0.12f) > 0 ? 0xFFFFFFFFu : 0xFFF080FFu);
-            onl_box(x, y, 162 - 6, 56, 10, i == pk->kart ? ONL_PCOL[which] : may ? 0x22388CFFu : 0x0A1A58FFu);
+            onl_box(x, y, 162 - 6, 56, 10, !nok && i == pk->kart ? ONL_PCOL[which] : may ? 0x22388CFFu : 0x0A1A58FFu);
             ls_icon(true, i, OX(x + 78), OY(y + 28), OS(58), onl_k, may ? 0xFFFFFFFFu : 0x6C7488FFu);
         }
     }
@@ -870,8 +1034,7 @@ static void onl_draw_rules(void) {
         const int id = ids[i];
         const bool sel = cur == i;
         if (id == RI_OK) {
-            if (sel) onl_box(499, 589, 282, 54, 18, sinf((float)s_anim * 0.12f) > 0 ? 0xFFF080FFu : 0xFFC020FFu);
-            onl_box(505, 594, 270, 44, 14, 0xC0641CFFu);
+            onl_nav(505, 594, 270, 44, sel, false, 0x1C9C48FFu); /* green, as READY */
             onl_label(640, 601, 36, 250, sel, "OK!");
             continue;
         }
@@ -980,12 +1143,14 @@ static void onl_draw_cheats(void) {
 }
 
 /* Over a race: the line about the session and "leave the race?", in the menus' own look (the game's font, its popup) */
-static void onl_overlay(int w, int h, const char *banner, bool quit_ask, int sel) {
+static void onl_overlay(int w, int h, const char *banner, bool quit_ask, bool host, bool ends, int sel) {
     const float k = fminf((float)w / 1280.0f, (float)h / 720.0f);
     s_anim = ++s_onl_t;
     if (quit_ask) {
-        static const char *const OPT[2] = {"KEEP RACING", "QUIT TO LOBBY"};
-        cp_popup(w, h, k, "LEAVE THE RACE?", "THE RACE DOES NOT PAUSE", 2, OPT, false, sel, 0);
+        static const char *const OPT[3] = {"KEEP RACING", "ONLY I LEAVE", "END FOR EVERYONE"}; /* (the last: the host's) */
+        static const char *const END[2] = {"KEEP RACING", "END THE RACE"}; /* one person cannot race on: leaving ends it (2026-12-21: "quit to lobby" ended a race of two) */
+        if (ends) cp_popup(w, h, k, "END THE RACE?", "EVERYONE GOES BACK TO THE LOBBY", 2, END, false, sel, 0);
+        else cp_popup(w, h, k, "LEAVE THE RACE?", "THE RACE DOES NOT PAUSE", host ? 3 : 2, OPT, false, sel, 0);
     }
     if (banner) {
         const float size = 34 * k, bw = mtext_w(banner, size) + 64 * k, bh = 56 * k, x = ((float)w - bw) / 2, y = 16 * k;
@@ -1006,7 +1171,7 @@ static void onl_cover(int w, int h) {
 }
 
 /* "A: SELECT     B: BACK": each part's keys as round buttons before its words (A green, B red, as the controller's) */
-static float onl_hint_run(const char *s, float x, float y, float size, bool draw) {
+static float onl_hint_run(const char *s, float x, float y, float size, bool draw, bool hi) { /* hi: the words in the picked button's yellow */
     const float d = size * 1.2f, gap = size * 0.25f, between = size * 1.3f, x0 = x;
     while (*s) {
         const char *end = strstr(s, "     ");
@@ -1025,7 +1190,7 @@ static float onl_hint_run(const char *s, float x, float y, float size, bool draw
                 x += d + gap;
             }
         } else words = part;
-        if (draw) mtext(x + gap, y + (d - size) / 2, size, TP_NAME_T, TP_NAME_B, words);
+        if (draw) mtext(x + gap, y + (d - size) / 2, size, hi ? C_TITLE_T : TP_NAME_T, hi ? C_TITLE_B : TP_NAME_B, words);
         x += gap + mtext_w(words, size);
         if (!end) break;
         s = end + 5, x += between;
@@ -1034,9 +1199,9 @@ static float onl_hint_run(const char *s, float x, float y, float size, bool draw
 }
 static void onl_hint(int w, const char *s, float lo) { /* lo: the left edge it may not pass (a button there) */
     float size = OS(26);
-    const float max = (float)w - OS(30) - lo, wide = onl_hint_run(s, 0, 0, size, false);
+    const float max = (float)w - OS(30) - lo, wide = onl_hint_run(s, 0, 0, size, false, false);
     if (wide > max) size *= max / wide;
-    onl_hint_run(s, fmaxf(((float)w - onl_hint_run(s, 0, 0, size, false)) / 2, lo), OY(668), size, true);
+    onl_hint_run(s, fmaxf(((float)w - onl_hint_run(s, 0, 0, size, false, false)) / 2, lo), OY(668), size, true, false);
 }
 /* the checkered flag across the screen as a race starts (the menu has closed; the game fades to its loading under it) */
 #define ONL_WIPE_FRAMES 36
@@ -1106,21 +1271,18 @@ static void onl_draw(int w, int h) {
             const bool here = i == rail_at, sel = here && !s_on.in;
             const char *name = OR_NAME[rail_ids[i]];
             if (rail_ids[i] == OR_READY) name = u->want_ready ? "READY!" : u->picked ? "READY UP" : "PICK DRIVERS";
-            if (rail_ids[i] == OR_START) name = !u->cup || !u->cup_done ? "START" : u->cup_done < 4 ? "NEXT RACE" : "NEW CUP";
+            if (rail_ids[i] == OR_START) name = u->race_live ? "END RACE" : !u->cup || !u->cup_done ? "START" : u->cup_done < 4 ? "NEXT RACE" : "NEW CUP";
             if (rail_ids[i] == OR_LEAVE) { /* apart from the others: red, lower left on the hints' row, YOUR PLAYERS' size */
-                onl_nav(21, 664, 210, 40, sel, here && s_on.in);
-                onl_box(21, 664, 210, 40, 14, 0xC82C28FFu);
+                onl_nav(21, 664, 210, 40, sel, here && s_on.in, 0xC82C28FFu);
                 /* it carries its own B (one), so the row's hints do not say it; no B while B means something else */
                 if (!s_on.in && (u->state == OUI_LOBBY || u->state == OUI_JOINING)) {
-                    const float size = OS(24), bw = onl_hint_run("B: LEAVE", 0, 0, size, false);
-                    onl_hint_run("B: LEAVE", OX(126) - bw / 2, OY(684) - size * 0.6f, size, true);
-                } else onl_label(126, 672, 24, 192, false, name);
+                    const float size = OS(24), bw = onl_hint_run("B: LEAVE", 0, 0, size, false, false);
+                    onl_hint_run("B: LEAVE", OX(126) - bw / 2, OY(684) - size * 0.6f, size, true, here);
+                } else onl_label(126, 672, 24, 192, here, name);
                 leave_shown = true;
                 continue;
             }
-            onl_nav(21, y, 210, 62, sel, here && s_on.in);
-            if (rail_ids[i] == OR_READY && u->want_ready) onl_box(21, y, 210, 62, 14, 0x1C9C48FFu);
-            if (rail_ids[i] == OR_START && u->can_start) onl_box(21, y, 210, 62, 14, 0xC0641CFFu);
+            onl_nav(21, y, 210, 62, sel, here && s_on.in, rail_ids[i] == OR_READY && u->want_ready ? 0x1C9C48FFu : rail_ids[i] == OR_START && u->can_start ? 0xC0641CFFu : ONL_BLUE);
             onl_label(126, y + 16, 30, 192, here, name);
         }
         onl_ox = home + slide;
@@ -1156,7 +1318,7 @@ static void onl_draw(int w, int h) {
                     const OuiFound *f = &u->found[i];
                     upper(nm, sizeof nm, f->name);
                     if (f->other) snprintf(v, sizeof v, "OTHER VERSION");
-                    else snprintf(v, sizeof v, "%u / %u CONSOLES", f->players, f->max);
+                    else snprintf(v, sizeof v, "%u / %u PLAYERS", f->players, f->max);
                 } else snprintf(nm, sizeof nm, "LAN PEER"), snprintf(v, sizeof v, "%.30s", g_set.lan_peer);
                 onl_card(320, y, 922, 66, sel, false);
                 onl_label(540, y + 16, 34, 420, sel, nm);
@@ -1168,18 +1330,47 @@ static void onl_draw(int w, int h) {
         else {
             onl_label(782, 260, 40, 900, true, "PLAY TOGETHER ON THIS NETWORK");
             onl_label(782, 330, 28, 900, false, "ONE CONSOLE HOSTS, THE OTHERS JOIN");
-            onl_label(782, 370, 28, 900, false, "UP TO 8 KARTS, SPLIT SCREEN INCLUDED");
+            onl_label(782, 370, 28, 900, false, "UP TO 8 KARTS AND 16 PLAYERS, TWO CAN SHARE A KART");
         }
         onl_ox = home;
         hint = s_on.picker ? "A: CHOOSE     B: BACK"
                : s_on.cheats ? "A: CHANGE     B: BACK"
                : u->state == OUI_JOINING ? "A: SELECT" /* (B: on the LEAVE button) */
                : u->state != OUI_LOBBY ? "A: SELECT     B: BACK"
-               : full && sec == OR_DRIVERS ? (u->my_nk > 1 ? "A: PICK     X: SWAP SEATS     L R: NEXT KART     B: BACK" : "A: PICK     X: SWAP SEATS     B: BACK")
+               : full && sec == OR_DRIVERS ? (u->my_nk > 1 ? "A: PICK     X: SWAP SEATS     L R: NEXT KART     B: BACK"
+                                                 : u->riding || u->my_shared ? "A: PICK     B: BACK" : "A: PICK     X: SWAP SEATS     B: BACK")
                : full && u->host && s_on.step == 0 ? (s_on.cur == ONL_BATTLE ? "A: NEXT     B: BACK TO LOBBY" : "A: NEXT     X: SINGLE OR CUP     B: BACK TO LOBBY")
                : full ? (u->host ? "A: DONE     B: BACK" : "B: BACK")
-               : s_on.in ? "A: SELECT     B: BACK TO THE LIST     X: READY"
+               : s_on.in ? "A: CHANGE     B: BACK     X: READY"
                          : u->host ? "A: OPEN     X: READY     +: START" : "A: OPEN     X: READY";
+    }
+    if (s_ou.state == OUI_LOBBY && s_on.scr != OS_CHOOSE && !full && !s_on.picker && !s_on.cheats && !s_notice[0] && !s_on.in && s_ou.host) { /* the row's right end */
+        char addr[64];
+        snprintf(addr, sizeof addr, "HOSTING AT %s", s_ou.addr);
+        onl_label(1090, 672, 20, 310, false, addr);
+    }
+    if (s_on.ask) {
+        const float home_ox = onl_ox;
+        const char *opt[ONL_ASK_MAX];
+        if (s_on.ask == OA_TEAM) {
+            const int i = s_on.which < s_ou.my_nk ? s_on.which : 0;
+            const OuiPick *pk = &s_ou.my[i];
+            char sub[80];
+            if (s_ou.riding) snprintf(sub, sizeof sub, "%s", LSV_CHAR_NAMES[pk->ch2 % LSV_CHARS]);
+            else if (s_ou.my_open[i] & OUI_OPEN_PASSENGER) snprintf(sub, sizeof sub, "%s IN THE %s", LSV_CHAR_NAMES[pk->ch1 % LSV_CHARS], LSV_KART_NAMES[pk->kart % LSV_KARTS]);
+            else snprintf(sub, sizeof sub, "%s + %s IN THE %s", LSV_CHAR_NAMES[pk->ch1 % LSV_CHARS], LSV_CHAR_NAMES[pk->ch2 % LSV_CHARS], LSV_KART_NAMES[pk->kart % LSV_KARTS]);
+            opt[0] = "CONFIRM", opt[1] = "CANCEL";
+            cp_popup(w, h, onl_k, "CONFIRM YOUR TEAM?", sub, 2, opt, true, s_on.ask_sel, 0);
+        } else {
+            int code[ONL_ASK_MAX];
+            char name[ONL_ASK_MAX][40], title[24];
+            const int n = onl_seat_rows(s_on.ask_pad, code, name), sel = s_on.ask_sel < n ? s_on.ask_sel : n - 1, first = sel > 4 ? sel - 4 : 0;
+            for (int i = 0; i < n; i++) opt[i] = name[i];
+            snprintf(title, sizeof title, "PLAYER %d", s_on.ask_pad + 1);
+            cp_popup(w, h, onl_k, title, "WHERE DO YOU SIT?", n - first < 5 ? n - first : 5, opt + first, false, sel - first, 0); /* (five at a time) */
+        }
+        onl_ox = home_ox;
+        hint = s_on.ask == OA_TEAM ? "A: CONFIRM     B: CANCEL" : "A: SELECT     B: CANCEL";
     }
     if (s_notice[0]) tp_text_c((float)w / 2, OY(668), OS(28), (float)w - OS(leave_shown ? 560 : 60), C_TITLE_T, C_TITLE_B, s_notice);
     else onl_hint(w, hint, leave_shown ? OX(296) : OS(30));
