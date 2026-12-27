@@ -57,12 +57,12 @@ Note: This is an AI assisted project.
 
 **Mods** (see [Mods](#mods))
 
-Out of respect for the creators of the level packs/mods and karts/characters (and to not distribute game assets), I chose to link out to files instead of hosting them. I still hold to that decision, but the files are floating around as a modpack. Someone in the community shared the following links which may be helpful. The modpack includes everything except characters/karts, those are separate file downloads. The character pack has ~1400 characters, and the kart pack has ~2400 karts (mostly from Wii), the track pack has ~190 tracks, some complete some in rouge state, you can find the ones you like and delete the rest.
+Out of respect for the creators of the level packs/mods/karts/characters/items (and to not distribute game assets), I chose to link out to files instead of hosting them and allow the user to convert to work with the game using tools we've created. I still hold to that decision, but the files are floating around as modpacks and other distributions. Someone in the community shared the following links which may be helpful. The modpack includes everything except characters/karts/items/tracks, those are separate file downloads. The character pack has ~1400 characters, and the kart pack has ~2400 karts (mostly from Wii), the track pack has ~140 tracks, items has 27 items. For characters/karts/tracks, find the ones you like and delete the rest.
 
 - ModPack (~5gb): https://mega.nz/file/lU9AUCTC#ie06ylHubmseaxxXty86yR9pq8ZP8Hr1NYyeQ1CePqE
 - CharacterPack (~120mb): https://mega.nz/file/VAtiACBY#z0jx17eFgGhZPSsuRJFDgLzdrBHGrDV2bdCC_no6uoE
 - Kart Pack (~100mb): https://mega.nz/file/EVcTWJJY#ng2ZDqrsLPgVV8Eoe45PoGh9YLtC2nIwFlm-UEjqCcE
-- Track Pack (~8gb): https://mega.nz/file/xVERQQpa#HEtWUZNBbtOjexkZdDVfwn0vbM5FdqN9QP6L8Bn-_Oo
+- Track Pack (~3gb): https://mega.nz/file/9EVGBJzb#RyIeleMitwYZm3i6twGls5jkoECiVfPW30yrAU1Xdwo
 - Custom Items (~1mb): https://mega.nz/file/lRlWVJxS#yPLjLqgam4LsMHWQhTvghcCqpVnZIBD4OPVwZlHWvEo
   
 You can have up to 256 characters, 128 karts and 256 custom tracks. 
