@@ -57,9 +57,9 @@ Note: This is an AI assisted project.
 
 **Mods** (see [Mods](#mods))
 
-Out of respect for the creators of the level packs/mods/karts/characters/items (and to not distribute game assets), I chose to link out to files instead of hosting them and allow the user to convert to work with the game using tools we've created. I still hold to that decision, but the files are floating around as modpacks and other distributions. Someone in the community shared the following links which may be helpful. The modpack includes everything except characters/karts/items/tracks, those are separate file downloads. The character pack has ~1400 characters, and the kart pack has ~2400 karts (mostly from Wii), the track pack has ~140 tracks, items has 27 items. For characters/karts/tracks, find the ones you like and delete the rest.
+Out of respect for the creators of the level packs/mods/karts/characters/items (and to not distribute game assets), I chose to link out to files instead of hosting them and allow the user to convert to work with the game using tools we've created. I still hold to that decision, but the files are floating around as modpacks and other distributions. Someone in the community shared the following links which may be helpful. The modpack includes everything (items, characters, karts, tracks, hd textures) except the other mods, Plus Mod + Audio Expansion, RTGP (and its variants). The standalone character pack has ~1400 characters, and the kart pack has ~2400 karts (mostly converted from Wii), the track pack has ~140 tracks, items has 27 items. For characters/karts/tracks, find the ones you like and delete the rest.
 
-- ModPack (~5gb): https://mega.nz/file/lU9AUCTC#ie06ylHubmseaxxXty86yR9pq8ZP8Hr1NYyeQ1CePqE
+- ModPack (~3gb): https://mega.nz/file/oZs1XKLS#1I7Sk-KPU7Zp-b1WyVkuOrkKP2UXH7XwUNajXsXz9XU
 - CharacterPack (~120mb): https://mega.nz/file/VAtiACBY#z0jx17eFgGhZPSsuRJFDgLzdrBHGrDV2bdCC_no6uoE
 - Kart Pack (~100mb): https://mega.nz/file/EVcTWJJY#ng2ZDqrsLPgVV8Eoe45PoGh9YLtC2nIwFlm-UEjqCcE
 - Track Pack (~3gb): https://mega.nz/file/9EVGBJzb#RyIeleMitwYZm3i6twGls5jkoECiVfPW30yrAU1Xdwo
@@ -86,7 +86,7 @@ You can have up to 256 characters, 128 karts and 256 custom tracks.
 - A Switch running custom firmware (Atmosphere) with the homebrew menu.
 - Your own dump of **Mario Kart: Double Dash!! (USA)**, game ID **GM4E01**, as `.iso`, `.gcm`,
   `.ciso` or `.rvz` (Dolphin's compressed format, read as-is: no need to convert it, and it takes
-  about a third of the space). Other regions (PAL GM4P01, Japan GM4J01) and the bundle/demo discs don't work: the game
+  about a third of the space). Other regions (PAL GM4P01, Japan GM4J01) and the bundle/demo disczzs don't work: the game
   checks the disc's `main.dol` and refuses any other version.
 - `MKDD-NX.nro` from the releases section.
 
@@ -212,6 +212,12 @@ Folder layout, cups and troubleshooting:
 
 None of these are included: get each one from its own page. They live in `mods/` next to the `.nro`,
 and your disc image is never changed. Step-by-step instructions are on the wiki.
+
+- ModPack (~3gb): https://mega.nz/file/oZs1XKLS#1I7Sk-KPU7Zp-b1WyVkuOrkKP2UXH7XwUNajXsXz9XU
+- CharacterPack (~120mb): https://mega.nz/file/VAtiACBY#z0jx17eFgGhZPSsuRJFDgLzdrBHGrDV2bdCC_no6uoE
+- Kart Pack (~100mb): https://mega.nz/file/EVcTWJJY#ng2ZDqrsLPgVV8Eoe45PoGh9YLtC2nIwFlm-UEjqCcE
+- Track Pack (~3gb): https://mega.nz/file/9EVGBJzb#RyIeleMitwYZm3i6twGls5jkoECiVfPW30yrAU1Xdwo
+- Custom Items (~1mb): https://mega.nz/file/lRlWVJxS#yPLjLqgam4LsMHWQhTvghcCqpVnZIBD4OPVwZlHWvEo
 
 | Mod | What you get | On the SD card | Instructions |
 |---|---|---|---|
