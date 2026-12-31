@@ -62,7 +62,7 @@ Out of respect for the creators of the level packs/mods/karts/characters/items (
 - ModPack (~3gb): https://mega.nz/file/oZs1XKLS#1I7Sk-KPU7Zp-b1WyVkuOrkKP2UXH7XwUNajXsXz9XU
 - CharacterPack (~120mb): https://mega.nz/file/VAtiACBY#z0jx17eFgGhZPSsuRJFDgLzdrBHGrDV2bdCC_no6uoE
 - Kart Pack (~100mb): https://mega.nz/file/EVcTWJJY#ng2ZDqrsLPgVV8Eoe45PoGh9YLtC2nIwFlm-UEjqCcE
-- Track Pack (~3gb): https://mega.nz/file/9EVGBJzb#RyIeleMitwYZm3i6twGls5jkoECiVfPW30yrAU1Xdwo
+- Course/Track Pack (~2.6gb): https://mega.nz/file/JNNTXIgA#inbwbXlyN9W35ZZBd3NZAx5SZE7bXHd1aY-L9fGe1rc
 - Custom Items (~1mb): https://mega.nz/file/lRlWVJxS#yPLjLqgam4LsMHWQhTvghcCqpVnZIBD4OPVwZlHWvEo
   
 You can have up to 256 characters, 128 karts and 256 custom tracks. 
@@ -214,9 +214,9 @@ None of these are included: get each one from its own page. They live in `mods/`
 and your disc image is never changed. Step-by-step instructions are on the wiki.
 
 - ModPack (~3gb): https://mega.nz/file/oZs1XKLS#1I7Sk-KPU7Zp-b1WyVkuOrkKP2UXH7XwUNajXsXz9XU
-- CharacterPack (~120mb): https://mega.nz/file/VAtiACBY#z0jx17eFgGhZPSsuRJFDgLzdrBHGrDV2bdCC_no6uoE
+- Character Pack (~120mb): https://mega.nz/file/VAtiACBY#z0jx17eFgGhZPSsuRJFDgLzdrBHGrDV2bdCC_no6uoE
 - Kart Pack (~100mb): https://mega.nz/file/EVcTWJJY#ng2ZDqrsLPgVV8Eoe45PoGh9YLtC2nIwFlm-UEjqCcE
-- Track Pack (~3gb): https://mega.nz/file/9EVGBJzb#RyIeleMitwYZm3i6twGls5jkoECiVfPW30yrAU1Xdwo
+- Course/Track Pack (~2.7gb): https://mega.nz/file/JNNTXIgA#inbwbXlyN9W35ZZBd3NZAx5SZE7bXHd1aY-L9fGe1rc
 - Custom Items (~1mb): https://mega.nz/file/lRlWVJxS#yPLjLqgam4LsMHWQhTvghcCqpVnZIBD4OPVwZlHWvEo
 
 | Mod | What you get | On the SD card | Instructions |
